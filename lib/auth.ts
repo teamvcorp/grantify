@@ -2,6 +2,7 @@ import NextAuth from 'next-auth'
 import Credentials from 'next-auth/providers/credentials'
 import Google from 'next-auth/providers/google'
 import { z } from 'zod'
+import { ObjectId } from 'mongodb'
 import type { Provider } from 'next-auth/providers'
 import { users } from './collections'
 import { verifyPassword } from './password'
@@ -26,6 +27,9 @@ const LOGIN_WINDOW_SECONDS = 15 * 60
 const LOGIN_FAILS_PER_IP = 20
 /** Per account from one IP — generous, so real typos don't lock anyone out. */
 const LOGIN_FAILS_PER_ACCOUNT = 10
+
+/** How often a live session is re-checked against the users collection. */
+const REVALIDATE_MS = 60 * 1000
 
 /**
  * NextAuth v5 (Auth.js) configuration — the single source of auth truth.
@@ -132,12 +136,44 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: { signIn: '/login' },
   providers,
   callbacks: {
-    // Persist tenant + role onto the JWT at sign-in; subsequent calls just pass it through.
+    // Persist tenant + role onto the JWT at sign-in, then RE-VALIDATE it.
     async jwt({ token, user }) {
       if (user) {
         token.id = user.id
         token.org_id = (user as { org_id?: string }).org_id
         token.role = (user as { role?: string }).role
+        token.checked_at = Date.now()
+        return token
+      }
+
+      // SECURITY: a JWT is self-contained, so without this check a member an
+      // admin removed (or demoted) kept their old access until the token
+      // expired — up to 30 days. Re-read the user at most once per
+      // REVALIDATE_MS: a removed user is signed out, a changed role or org
+      // takes effect. One indexed _id lookup per minute per user is cheap.
+      // Narrow explicitly: this next-auth beta types token fields loosely.
+      const userId = typeof token.id === 'string' ? token.id : null
+      const checkedAt = typeof token.checked_at === 'number' ? token.checked_at : 0
+      if (userId && ObjectId.isValid(userId)) {
+        const due = Date.now() - checkedAt > REVALIDATE_MS
+        if (due) {
+          try {
+            const current = await (await users()).findOne(
+              { _id: new ObjectId(userId) },
+              { projection: { org_id: 1, role: 1 } }
+            )
+            // Returning null ends the session (Auth.js clears the cookie).
+            if (!current) return null
+            token.org_id = current.org_id.toString()
+            token.role = current.role
+            token.checked_at = Date.now()
+          } catch (err) {
+            // Fail OPEN on a database blip, matching lib/rate-limit.ts: logging
+            // every user out because Mongo hiccuped would be a self-made outage.
+            // The check simply runs again on the next request.
+            console.warn('[auth] session revalidation skipped:', err)
+          }
+        }
       }
       return token
     },

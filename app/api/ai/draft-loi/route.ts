@@ -67,7 +67,8 @@ export async function POST(req: Request) {
     }
 
     const instructions = await getActiveInstructions(orgId)
-    const company = await getCompanyContext(orgId)
+    // Scoped to THIS grant's purpose so another project's facts never leak in.
+    const company = await getCompanyContext(orgId, 40, grant.purpose_id)
     const amount =
       grant.amount_max || grant.amount_min
         ? `Requested/available range: $${(grant.amount_min || 0).toLocaleString()} – $${(

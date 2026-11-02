@@ -4,7 +4,8 @@ import { z } from 'zod'
 import { auth } from '@/lib/auth'
 import { getAnthropic, requestBaseFor, textFromMessage } from '@/lib/anthropic'
 import { grants, grantForms } from '@/lib/collections'
-import { completedPct, formToClient } from '@/lib/forms'
+import { formToClient } from '@/lib/forms'
+import { updateFieldAnswers } from '@/lib/form-store'
 import { hasCredits, chargeUsage } from '@/lib/credits'
 import {
   getActiveInstructions,
@@ -65,7 +66,8 @@ export async function POST(req: Request) {
     }
 
     const instructions = await getActiveInstructions(orgId)
-    const company = await getCompanyContext(orgId)
+    // Scoped to THIS grant's purpose so another project's facts never leak in.
+    const company = await getCompanyContext(orgId, 40, grant.purpose_id)
     const prompt = `Clean up and strengthen this grant application answer. Improve clarity, tone, and persuasiveness, and align it to the funder — but stay strictly truthful: use only the facts in the current answer and the organization info below. Do NOT invent facts, figures, names, or outcomes. Return ONLY the rewritten answer text — no preamble, no quotes.
 
 ${PLAIN_TEXT_RULE}
@@ -100,16 +102,17 @@ ${field.answer}`
       return NextResponse.json({ error: 'No polished text returned.' }, { status: 502 })
     }
 
-    // Save the polished answer (team-owned) back to the field.
-    form.fields = form.fields.map((f) =>
-      f.id === field.id ? { ...f, answer: polished, source: 'team' as const } : f
-    )
-    await formsCol.updateOne(
-      { grant_id: grantId, org_id: orgId },
-      { $set: { fields: form.fields, completed_pct: completedPct(form.fields), last_updated: new Date() } }
-    )
+    // Save the polished answer (team-owned) to THIS field only — atomic, so it
+    // can't undo edits to other fields saved while the model was writing.
+    const updated = await updateFieldAnswers(grantId, orgId, [
+      { id: field.id, answer: polished, source: 'team' },
+    ])
 
-    return NextResponse.json({ field_id: field.id, answer: polished, form: formToClient({ ...form }) })
+    return NextResponse.json({
+      field_id: field.id,
+      answer: polished,
+      form: formToClient(updated ?? form),
+    })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Polish failed.'
     return NextResponse.json({ error: message }, { status: 502 })

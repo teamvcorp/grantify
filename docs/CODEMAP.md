@@ -58,12 +58,14 @@ sidebar + email copy). A project of The VA Corp — see the sister-apps list in 
 | `types.ts` | Single source of truth for document shapes. `schemas.ts` = zod inputs (PurposeInput, GrantInput/GrantPatch, KbInput, OrgUpdate, RegisterInput, MemberInput/Patch, BudgetInput, FormPatch, enums). |
 | `anthropic.ts` | `getAnthropic()`, **`requestBaseFor(task)`** (model+thinking+effort — never hand-write `thinking`), `modelFor`, `WEB_SEARCH_TOOL`/`WEB_FETCH_TOOL` (basic variants), `textFromMessage`, `parseJsonFromText`. Task→model: Opus 5.5 for narrative/loi/polish/purpose-assist/portfolio; Sonnet 5.5 for the rest. |
 | `credits.ts` | `hasCredits`, `chargeUsage(orgId, base.model, usage)` after **every** Claude call incl. each pause_turn resume, `addCredits`, PRICES (any new model needs a row). 2× margin, $5 starter. |
-| `org-ai.ts` | `getActiveInstructions`, `getCompanyContext` (KB Q&A, 40 max), `getOrgMission`, `instructionsBlock()`, `PLAIN_TEXT_RULE` (append to prose prompts). |
+| `org-ai.ts` | `getActiveInstructions`, `getCompanyContext(orgId, limit, purposeId?)` (pass the grant's purpose_id in grant-scoped routes — drops other projects' non-mission entries), **`getScopedKb`** (KB labelled project/org/other), `getOrgMission`, `instructionsBlock()`, `PLAIN_TEXT_RULE` (append to prose prompts). |
 | `discovery.ts` | Candidate/DiscoveredGrant/FunderLead schemas, `qualifyOne` (tiers open/recurring/unconfirmed; hard-drops only dead/dup/non-http), **`isFetchableUrl` (SSRF guard — use before ANY server fetch of a user/AI URL)**, `isLive`, `loadExistingKeys`, `loadOrgContext`, `normalizeUrl`, `nameKey`. |
 | `grantsgov.ts` | `searchGrantsGov` (throws on commas), `buildFederalQueryFromPurpose` (+ fallback ladder, no single-word rung), `countFederalMatches`, `countFederalForPurpose`, `relevanceScore`, `fetchGrantsGovOpportunity`, `parseGrantsGovDate`, `grantsGovUrl`. Client-safe code lists: `grantsgov-codes.ts`. |
 | `forms.ts` | `completedPct`, `formToClient`. |
 | `kb-promote.ts` | `promoteFormToKb` (manual route + auto on status→submitted). |
-| `grant-render.ts` | `renderGrantHtml` for email (has a private `esc()`). |
+| `grant-render.ts` | `renderGrantHtml` for email. |
+| `html.ts` (client-safe) | **`escapeHtml`** (attribute-safe — use for ANY string-built HTML: print window, emails), **`isSafeImageDataUri`** + `LOGO_MIME_TYPES` (raster only, no SVG). |
+| `form-store.ts` | **`updateFieldAnswers(grantId, orgId, updates, {preserveTeamAnswers})`** — atomic per-field writes via arrayFilters. Never `$set` the whole `fields` array (it clobbers concurrent edits). |
 | `email.ts` | `emailConfigured`, `sendEmail({to,subject,html,replyTo,attachments})` (throws on Resend error). |
 | `stripe.ts` / `plan.ts` | `getStripe`, `billingConfigured`, `priceIdFor`, `planFromPriceId`, `tokenReupPriceId`; `PLANS`, `memberLimit` (free 2 / basic 10 / pro ∞). |
 | `rate-limit.ts` | `checkRateLimit`, `peekRateLimit`, `resetRateLimit`, `getClientIp`, `isDisposableEmail`. |
@@ -105,6 +107,8 @@ Data: `grants` (GET/POST import, dedupes grantsgov_id) · `grants/[id]` (GET/PAT
 - Catalyst `Select`/`Badge`/`Input`/`Button` on new surfaces; shadcn `Button` kept for icon buttons (`IconButton`).
   Badge colors via `lib/ui.ts`. No toasts in use (sonner installed but unused) — inline error state + confirm().
 - AI prose must be plain text (`PLAIN_TEXT_RULE`). Never show raw upstream errors (see D2).
+- **Workspace autosave** (`grant-workspace.tsx`): edits are `stage(key, run)`d and `commit(key)`ed on blur (dropdowns/dates immediately); one serial queue; failures stay pending + Retry pill; `saveFirst()` before any action that reads the saved form server-side. No Save buttons — don't add them back. `/api/grants/[id]/form` PATCH returns `completed_pct`; don't reload the whole form after a save (it overwrites in-progress typing).
+- **KB matching is purpose-aligned**: match-kb labels entries THIS PROJECT / ORG-WIDE / OTHER PROJECT and never overwrites `source:'team'` answers (also enforced at write time).
 
 ## Duplication backlog (extract before adding another copy)
 
@@ -118,16 +122,17 @@ Data: `grants` (GET/POST import, dedupes grantsgov_id) · `grants/[id]` (GET/PAT
   Extract `runWithServerTools(client, params, orgId, model, maxTurns)`.
 - **D4 KB insert shape** ×3 (kb POST, kb-promote, purpose-portfolio mission save).
 - **D5 Instructions+company** loaded sequentially in loi/narrative/polish — `loadOrgContext` already does it in parallel.
-- **D6 Client**: hand-rolled text→JSON readers (grant-search `readJson`, workspace refresh, purposes-manager,
+- **D6 Client**: (escapers now unified in `lib/html.ts`; workspace save functions replaced by autosave) hand-rolled text→JSON readers (grant-search `readJson`, workspace refresh, purposes-manager,
   purpose-portfolio) and `res.json().catch(()=>({}))` ×6 → use `readApiJson`. `formatDate` ×4, money formatters ×4
   (behave differently), 90s AbortController ×2 in workspace, grant reload block ×2 in workspace;
-  documents-manager ≈ grant-documents-panel. HTML escapers: `esc` (grant-render, quotes OK) vs `escHtml`
-  (workspace, NO quote escaping) → one shared escaper.
+  documents-manager ≈ grant-documents-panel.
 - **D7** `grant-render.ts` defines `H()` but inlines the same heading style 3 more times.
 
-## Open findings (2026-11-01 read-through; verify before fixing; none fixed yet)
+## Open findings (2026-11-01 read-through; verify before fixing)
 
-High
+**Fixed 2026-11-01:** F1 (strict logo check in `OrgUpdate` + render-time in print/email, `lib/html.ts`), F2 (inline only pdf/png/jpeg/gif/webp, else attachment + nosniff), F3 (jwt callback re-reads the user every 60s; deleted user → signed out; fails open on DB error), F6 (welcome email escaped), F13 (autosave). Details kept below for history.
+
+High (F1–F3 FIXED)
 - **F1 Stored XSS via org logo in print window** — `grant-workspace.tsx:301-302` interpolates `logoUrl` into
   `src="..."` unescaped; only check is `startsWith('data:image/')` (also the only check in `OrgUpdate.logo_url`,
   `lib/schemas.ts`). `data:image/png" onerror="...` passes; `window.open('')` shares the app origin. Same raw
@@ -145,7 +150,7 @@ Medium
 - **F4 `viewer` role unenforced server-side** — every data/AI/email/document route lets viewers mutate and spend credits.
 - **F5 Webhook not idempotent** — `checkout.session.completed` credits top-up runs on every Stripe redelivery
   (no `event.id` dedupe); also doesn't check `payment_status === 'paid'`. Store processed event ids (unique index).
-- **F6 Welcome email HTML injection** — `api/team/route.ts` interpolates `parsed.data.name` and `email` into HTML unescaped.
+- **F6 (FIXED)** Welcome email HTML injection** — `api/team/route.ts` interpolates `parsed.data.name` and `email` into HTML unescaped.
 
 Low
 - F7 Upstream error bodies echoed to clients (see D2).
@@ -155,7 +160,7 @@ Low
 - F10 Credits are a `> 0` pre-check only; parallel calls can drive the balance negative. No per-user rate limit on AI routes.
 - F11 Cron is public if `CRON_SECRET` is unset; `form-token` falls back to a constant secret if `AUTH_SECRET` is unset.
 - F12 Register discloses "email already exists" (rate-limited 3/h/IP). `robots.ts` doesn't disallow `/register` (harmless).
-- F13 Workspace `saveFields`/`saveNarrative`/`saveLoi` ignore failed responses (`grant-workspace.tsx:234, 575, 616`) — silent data loss.
+- F13 (FIXED by autosave) Workspace `saveFields`/`saveNarrative`/`saveLoi` ignore failed responses (`grant-workspace.tsx:234, 575, 616`) — silent data loss.
 - F14 Passwords typed into a visible text field / `prompt()` in settings (`settings-manager.tsx:497, 216`).
 - F15 Seed logs the whole error object on failure (may include Mongo host).
 

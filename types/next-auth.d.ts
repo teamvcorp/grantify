@@ -21,5 +21,7 @@ declare module 'next-auth/jwt' {
     id?: string
     org_id?: string
     role?: string
+    /** Epoch ms of the last DB re-check of this session (lib/auth.ts). */
+    checked_at?: number
   }
 }

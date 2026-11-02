@@ -1,13 +1,5 @@
 import type { Budget, Grant, GrantForm } from './types'
-
-/** HTML-escape for safe interpolation into the email body. */
-function esc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
+import { escapeHtml as esc, isSafeImageDataUri } from './html'
 
 /**
  * Render a complete grant application as a self-contained HTML document:
@@ -96,8 +88,10 @@ export function renderGrantHtml(
     documents = `${H('Supporting documents')}${attachedList}${omittedList}`
   }
 
+  // Re-checked at render time too: a logo saved before the strict check
+  // shipped may still be in the database.
   const logo =
-    logoUrl && logoUrl.startsWith('data:image/')
+    logoUrl && isSafeImageDataUri(logoUrl)
       ? `<img src="${logoUrl}" alt="" style="max-height:56px;max-width:220px;margin-bottom:16px" />`
       : ''
 

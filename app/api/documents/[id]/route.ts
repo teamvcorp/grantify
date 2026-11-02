@@ -13,6 +13,9 @@ import { documents } from '@/lib/collections'
  */
 export const runtime = 'nodejs'
 
+/** Types that cannot execute script, so they may preview in the browser. No SVG. */
+const INLINE_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
 async function scoped(id: string) {
   const session = await auth()
   if (!session?.user?.org_id) return { error: 'Not authenticated.', status: 401 as const }
@@ -37,11 +40,20 @@ export async function GET(
     if (!result || result.statusCode !== 200) {
       return NextResponse.json({ error: 'File unavailable.' }, { status: 404 })
     }
-    // Inline so PDFs/images preview; other types download.
+    // SECURITY: the stored type came from the UPLOADER's browser, so it is
+    // untrusted. Serving an uploaded text/html or image/svg+xml file inline from
+    // our own origin would run its script as whichever teammate opened it
+    // (stored XSS). Only known-passive types preview inline; everything else is
+    // forced to download, and nosniff stops the browser guessing a type.
+    const type = doc.file_type || result.blob.contentType || ''
+    const inline = INLINE_TYPES.has(type)
+    // RFC 6266/5987: the quoted fallback is ASCII-only, filename* carries the real name.
+    const asciiName = doc.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
     return new Response(result.stream, {
       headers: {
-        'Content-Type': doc.file_type || result.blob.contentType || 'application/octet-stream',
-        'Content-Disposition': `inline; filename="${encodeURIComponent(doc.name)}"`,
+        'Content-Type': inline ? type : 'application/octet-stream',
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(doc.name)}`,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, no-store',
       },
     })

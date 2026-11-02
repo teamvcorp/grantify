@@ -3,7 +3,8 @@ import { ObjectId } from 'mongodb'
 import { auth } from '@/lib/auth'
 import { grantForms } from '@/lib/collections'
 import { FormPatch } from '@/lib/schemas'
-import { completedPct, formToClient } from '@/lib/forms'
+import { formToClient } from '@/lib/forms'
+import { updateFieldAnswers } from '@/lib/form-store'
 
 /**
  * /api/grants/[id]/form — read (GET) and save manual edits (PATCH) to the
@@ -61,35 +62,33 @@ export async function PATCH(
   }
 
   const col = await grantForms()
-  const form = await col.findOne(scope.filter)
-  if (!form) {
+  const exists = await col.countDocuments(scope.filter, { limit: 1 })
+  if (!exists) {
     return NextResponse.json({ error: 'No form for this grant yet.' }, { status: 404 })
   }
 
-  // Apply edited answers by field id (marking them as team-sourced).
-  if (parsed.data.answers) {
-    const edits = new Map(parsed.data.answers.map((a) => [a.id, a.answer]))
-    form.fields = form.fields.map((f) =>
-      edits.has(f.id)
-        ? { ...f, answer: edits.get(f.id)!, source: 'team' as const }
-        : f
-    )
-  }
-  if (parsed.data.narrative_draft !== undefined) {
-    form.narrative_draft = parsed.data.narrative_draft
-  }
-  if (parsed.data.loi_draft !== undefined) {
-    form.loi_draft = parsed.data.loi_draft
+  // Write ONLY what the client sent. This used to rewrite the whole form
+  // (every field + narrative + LOI) from a read taken moments earlier, so an
+  // autosave of one field could undo a KB match, a polish or a teammate's edit
+  // that landed in between. Field answers go through the per-field atomic
+  // writer; the two drafts are plain top-level $sets.
+  const drafts: Record<string, unknown> = {}
+  if (parsed.data.narrative_draft !== undefined) drafts.narrative_draft = parsed.data.narrative_draft
+  if (parsed.data.loi_draft !== undefined) drafts.loi_draft = parsed.data.loi_draft
+  if (Object.keys(drafts).length > 0) {
+    await col.updateOne(scope.filter, { $set: { ...drafts, last_updated: new Date() } })
   }
 
-  await col.updateOne(scope.filter, {
-    $set: {
-      fields: form.fields,
-      narrative_draft: form.narrative_draft,
-      loi_draft: form.loi_draft ?? '',
-      completed_pct: completedPct(form.fields),
-      last_updated: new Date(),
-    },
-  })
-  return NextResponse.json({ ok: true })
+  let completed_pct: number | undefined
+  if (parsed.data.answers?.length) {
+    const updated = await updateFieldAnswers(
+      scope.filter.grant_id,
+      scope.filter.org_id,
+      parsed.data.answers.map((a) => ({ id: a.id, answer: a.answer, source: 'team' as const }))
+    )
+    completed_pct = updated?.completed_pct
+  }
+  // completed_pct lets the client update the progress bar without a reload
+  // (a reload would overwrite whatever the user is typing in another field).
+  return NextResponse.json({ ok: true, completed_pct })
 }

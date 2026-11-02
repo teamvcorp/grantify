@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isSafeImageDataUri } from './html'
 
 /**
  * Shared request validators. Keeping them here (rather than inline in each route)
@@ -95,11 +96,13 @@ export const OrgUpdate = z.object({
   // House instructions fed into every AI grant operation.
   ai_instructions: z.string().max(5000).optional(),
   // Logo as a data URI (or '' to clear). ~700k chars ≈ a ~500KB image.
+  // Whole-value match (see lib/html.ts): a prefix check let an attribute
+  // break-out through, which became stored XSS in the print/email HTML.
   logo_url: z
     .string()
     .max(700000)
-    .refine((v) => v === '' || v.startsWith('data:image/'), {
-      message: 'Logo must be an image.',
+    .refine((v) => v === '' || isSafeImageDataUri(v), {
+      message: 'Logo must be a PNG, JPG, GIF or WebP image.',
     })
     .optional(),
 })

@@ -6,6 +6,7 @@ import { MemberInput } from '@/lib/schemas'
 import { hashPassword } from '@/lib/password'
 import { memberLimit } from '@/lib/plan'
 import { emailConfigured, sendEmail } from '@/lib/email'
+import { escapeHtml } from '@/lib/html'
 import type { User } from '@/lib/types'
 
 /**
@@ -92,15 +93,17 @@ export async function POST(req: Request) {
     // Best-effort welcome email — a login link, never the password (the admin
     // shares the temp password out of band).
     if (emailConfigured()) {
-      const origin = new URL(req.url).origin
+      // Escape user-supplied values: the name is free text, and unescaped it
+      // could inject links or markup into an email sent from our domain.
+      const origin = escapeHtml(new URL(req.url).origin)
       await sendEmail({
         to: email,
         subject: 'You’ve been added to Grant OS',
         html: `<div style="font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#111">
-          <p>Hi ${parsed.data.name},</p>
+          <p>Hi ${escapeHtml(parsed.data.name)},</p>
           <p>An account was created for you on Grant OS. Sign in here:</p>
           <p><a href="${origin}/login">${origin}/login</a></p>
-          <p>Your administrator will share your temporary password separately. Use the email <strong>${email}</strong> to sign in.</p>
+          <p>Your administrator will share your temporary password separately. Use the email <strong>${escapeHtml(email)}</strong> to sign in.</p>
         </div>`,
       }).catch(() => {})
     }

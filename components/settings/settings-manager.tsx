@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog'
 import { Plus, Trash2, Loader2, Save, KeyRound, ImageIcon } from 'lucide-react'
 import { USER_ROLES } from '@/lib/schemas'
+import { LOGO_MIME_TYPES } from '@/lib/html'
 
 interface Member {
   id: string
@@ -101,8 +102,10 @@ export function SettingsManager() {
     e.target.value = '' // allow re-selecting the same file
     if (!file) return
     setLogoError(null)
-    if (!file.type.startsWith('image/')) {
-      setLogoError('Please choose an image file (PNG, JPG, or SVG).')
+    // Raster only — SVG can carry script (see lib/html.ts). The server enforces
+    // the same rule; this just gives a clear message before upload.
+    if (!(LOGO_MIME_TYPES as readonly string[]).includes(file.type)) {
+      setLogoError('Please choose a PNG, JPG, GIF or WebP image.')
       return
     }
     if (file.size > 300_000) {
@@ -315,7 +318,7 @@ export function SettingsManager() {
                   <input
                     ref={logoInput}
                     type="file"
-                    accept="image/*"
+                    accept={LOGO_MIME_TYPES.join(',')}
                     className="hidden"
                     onChange={onLogoFile}
                   />

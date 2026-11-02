@@ -1,5 +1,6 @@
 import type { ObjectId } from 'mongodb'
 import { knowledgeBase, orgs } from './collections'
+import type { KnowledgeBaseEntry } from './types'
 
 /**
  * Org-level AI context shared by every AI grant operation:
@@ -15,11 +16,89 @@ export async function getActiveInstructions(orgId: ObjectId): Promise<string> {
   return (org?.ai_instructions ?? '').trim()
 }
 
-/** Compact org facts from the knowledge base, for grounding (truncated). */
-export async function getCompanyContext(orgId: ObjectId, limit = 40): Promise<string> {
-  const kb = await (await knowledgeBase()).find({ org_id: orgId }).limit(limit).toArray()
-  if (kb.length === 0) return ''
-  return kb.map((e) => `- ${e.question}: ${e.answer}`).join('\n')
+/**
+ * Where a KB entry stands relative to the grant being worked on.
+ *  - 'project': tied to THIS grant's Purpose — the right source for program facts.
+ *  - 'org':     not tied to any Purpose — general facts about the organization.
+ *  - 'other':   tied to a DIFFERENT Purpose. Its program details (goals,
+ *               population, outcomes, budget) belong to another project and
+ *               must not be reused here; only org-level facts are safe.
+ */
+export type KbScope = 'project' | 'org' | 'other'
+
+export interface ScopedKbEntry {
+  id: string
+  question: string
+  answer: string
+  category: KnowledgeBaseEntry['category']
+  scope: KbScope
+}
+
+const SCOPE_RANK: Record<KbScope, number> = { project: 0, org: 1, other: 2 }
+
+/**
+ * The org's KB, labelled by scope relative to `purposeId` and ordered
+ * this-project → org-wide → other projects.
+ *
+ * WHY: entries learned from a submitted grant are tied to that grant's Purpose
+ * (lib/kb-promote.ts). Matching used to pour the WHOLE KB into the prompt with
+ * no notion of which project the current grant is for, so a youth-STEM answer
+ * could fill a housing application. Labelling lets the model prefer the right
+ * project and still reuse genuinely org-wide facts (EIN, history, staff).
+ */
+export async function getScopedKb(
+  orgId: ObjectId,
+  purposeId: ObjectId | null,
+  limit = 200
+): Promise<ScopedKbEntry[]> {
+  const docs = await (await knowledgeBase())
+    .find({ org_id: orgId })
+    .sort({ updated_at: -1 })
+    .limit(limit)
+    .toArray()
+  return docs
+    .map((e) => {
+      const scope: KbScope = !e.purpose_id
+        ? 'org'
+        : purposeId && e.purpose_id.equals(purposeId)
+          ? 'project'
+          : 'other'
+      return {
+        id: e._id!.toString(),
+        question: e.question,
+        answer: e.answer,
+        category: e.category,
+        scope,
+      }
+    })
+    .sort((a, b) => SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope])
+}
+
+/**
+ * Compact org facts from the knowledge base, for grounding prose (truncated).
+ *
+ * Pass the grant's `purposeId` from any grant-scoped route (narrative, LOI,
+ * polish): entries from OTHER projects are then dropped, except their
+ * 'mission' entries, which describe the organization rather than a program.
+ * Without a purposeId (discovery, purpose tools) every entry is eligible.
+ */
+export async function getCompanyContext(
+  orgId: ObjectId,
+  limit = 40,
+  purposeId?: ObjectId | null
+): Promise<string> {
+  let lines: string[]
+  if (purposeId === undefined) {
+    const kb = await (await knowledgeBase()).find({ org_id: orgId }).limit(limit).toArray()
+    lines = kb.map((e) => `- ${e.question}: ${e.answer}`)
+  } else {
+    const kb = await getScopedKb(orgId, purposeId)
+    lines = kb
+      .filter((e) => e.scope !== 'other' || e.category === 'mission')
+      .slice(0, limit)
+      .map((e) => `- ${e.question}: ${e.answer}`)
+  }
+  return lines.join('\n')
 }
 
 /**

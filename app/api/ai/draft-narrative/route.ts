@@ -70,7 +70,8 @@ export async function POST(req: Request) {
 
   const continueFrom = parsed.data.continue_from?.trim()
   const instructions = await getActiveInstructions(orgId)
-  const company = await getCompanyContext(orgId)
+  // Scoped to THIS grant's purpose so another project's facts never leak in.
+  const company = await getCompanyContext(orgId, 40, grant.purpose_id)
   const context = `${instructionsBlock(instructions)}
 GRANT: ${grant.name} — ${grant.funder} (${grant.funder_type})
 ${
