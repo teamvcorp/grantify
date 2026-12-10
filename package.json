@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "seed": "tsx --env-file=.env.local scripts/seed.ts",
+    "indexes": "tsx --env-file=.env.local scripts/ensure-indexes.ts",
     "email:preview": "tsx scripts/preview-welcome-email.ts",
     "admin:grant": "tsx --env-file=.env.local scripts/grant-platform-admin.ts"
   },

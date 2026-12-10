@@ -1,9 +1,13 @@
 /**
- * Idempotent database seed for Grant OS.
+ * Idempotent DEVELOPMENT seed for Grant OS.
  *
- * Creates (only what's missing): collection indexes, a default org, an admin user
- * with a hashed password, and a small set of example purpose/grants/KB entries so
- * a fresh install has something to look at. Safe to run repeatedly.
+ * Creates (only what's missing): a default org, an admin user with a hashed
+ * password, and a small set of example purpose/grants/KB entries so a fresh
+ * install has something to look at. Safe to run repeatedly.
+ *
+ * For a PRODUCTION database you almost never want this — use `npm run indexes`
+ * instead, which creates only the indexes (lib/indexes.ts) and needs only
+ * MONGODB_URI. This seed calls the same index routine first.
  *
  * Run:  npm run seed
  *   (which is: tsx --env-file=.env.local scripts/seed.ts)
@@ -12,7 +16,8 @@
  * SEED_ADMIN_PASSWORD. Optional: SEED_ORG_EIN.
  */
 import { z } from 'zod'
-import { getClient, getDb } from '../lib/mongodb'
+import { getClient } from '../lib/mongodb'
+import { ensureIndexes } from '../lib/indexes'
 import {
   activities,
   grants,
@@ -32,31 +37,13 @@ const envSchema = z.object({
     .min(8, 'SEED_ADMIN_PASSWORD must be at least 8 characters'),
 })
 
-async function ensureIndexes() {
-  const db = await getDb()
-  // Unique login identity.
-  await db.collection('users').createIndex({ email: 1 }, { unique: true })
-  // Tenant-scoped read paths (every query filters by org_id — see NOTES.md).
-  await db.collection('users').createIndex({ org_id: 1 })
-  await db.collection('purposes').createIndex({ org_id: 1 })
-  await db.collection('grants').createIndex({ org_id: 1, purpose_id: 1 })
-  await db.collection('grants').createIndex({ org_id: 1, status: 1 })
-  await db.collection('knowledge_base').createIndex({ org_id: 1 })
-  await db.collection('documents').createIndex({ org_id: 1, grant_id: 1 })
-  await db.collection('activities').createIndex({ org_id: 1, grant_id: 1 })
-  // Support messaging + platform admin audit log.
-  await db.collection('support_threads').createIndex({ org_id: 1, last_message_at: -1 })
-  await db.collection('support_threads').createIndex({ status: 1, last_message_at: -1 })
-  await db.collection('support_messages').createIndex({ thread_id: 1, created_at: 1 })
-  await db.collection('admin_audit').createIndex({ created_at: -1 })
-  console.log('✓ indexes ensured')
-}
-
 async function main() {
   const env = envSchema.parse(process.env)
   const now = new Date()
 
+  // Index definitions live in lib/indexes.ts (shared with `npm run indexes`).
   await ensureIndexes()
+  console.log('✓ indexes ensured')
 
   // --- Org (upsert by name) ---
   const orgsCol = await orgs()

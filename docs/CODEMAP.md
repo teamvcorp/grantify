@@ -17,7 +17,7 @@ sidebar + email copy). A project of The VA Corp — see the sister-apps list in 
   (`components/catalyst`; raw kit `catalyst-ui-kit/` is gitignored — never redistribute).
 - Deploy: Vercel **Pro** (AI routes rely on `maxDuration` 120–300s; Hobby clamps to 60s). Cron in `vercel.json`
   (monthly `/api/cron/funding-stats`). Push to `main` deploys.
-- No tests. Verify with `npx tsc --noEmit`, `npm run lint`, `npm run build`. `npm run seed` (tsx, reads `.env.local`).
+- No tests. Verify with `npx tsc --noEmit`, `npm run lint`, `npm run build`. `npm run indexes` (prod-safe, MONGODB_URI only) · `npm run seed` (DEV bootstrap: org+admin+sample data; reads `.env.local`).
 - `.env.local` holds live secrets — never print values. Keys: MONGODB_URI, ANTHROPIC_API_KEY (+ optional
   ANTHROPIC_MODEL / ANTHROPIC_MODEL_<TASK>), AUTH_SECRET, AUTH_GOOGLE_*, BLOB_*, SEED_*, STRIPE_SECRET_KEY,
   STRIPE_WEBHOOK_SECRET, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY, RESEND_API_KEY, RESEND_FROM (fyht4.com domain),
@@ -94,6 +94,7 @@ status). `lib/support.ts`: `appendMessage` (user reply → open, admin reply →
 | `grant-render.ts` | `renderGrantHtml` for email. |
 | `html.ts` (client-safe) | **`escapeHtml`** (attribute-safe — use for ANY string-built HTML: print window, emails), **`isSafeImageDataUri`** + `LOGO_MIME_TYPES` (raster only, no SVG). |
 | `form-store.ts` | **`updateFieldAnswers(grantId, orgId, updates, {preserveTeamAnswers})`** — atomic per-field writes via arrayFilters. Never `$set` the whole `fields` array (it clobbers concurrent edits). |
+| `indexes.ts` | `ensureIndexes(log?)` — the ONE list of Mongo indexes; `npm run indexes` (needs only MONGODB_URI) for prod, seed calls it too. |
 | `email.ts` | `emailConfigured`, `sendEmail({to,subject,html,replyTo,attachments})` (throws on Resend error). |
 | `welcome-email.ts` | `renderWelcomeEmail({name,orgName,appUrl,supportEmail})` → `{subject,html,text}`, pure; `WHATS_NEW` list to edit per release. |
 | `stripe.ts` / `plan.ts` | `getStripe`, `billingConfigured`, `priceIdFor`, `planFromPriceId`, `tokenReupPriceId`; `PLANS`, `memberLimit` (free 2 / basic 10 / pro ∞). |

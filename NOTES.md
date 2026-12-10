@@ -932,5 +932,5 @@ an admin reply marks `answered`, admins can close. Email both ways is best-effor
 new/reply → `SUPPORT_EMAIL` (Reply-To = customer), admin reply → opener (Reply-To = support).
 Bodies are rendered as text with `whitespace-pre-wrap`; no HTML is ever interpreted.
 
-Indexes added to `scripts/seed.ts` (run `npm run seed` once against prod to create them).
+Indexes live in `lib/indexes.ts`; run `npm run indexes` once against prod (needs only MONGODB_URI). The seed is a DEV bootstrap and should not be pointed at production.
 New env (optional): `PLATFORM_ADMIN_EMAILS`, `SUPPORT_EMAIL`, `APP_URL`.
