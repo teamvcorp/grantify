@@ -21,6 +21,7 @@ import {
   normalizeUrl,
   nameKey,
 } from '@/lib/discovery'
+import { leadToClient, loadLeadKeys, upsertFunderLead } from '@/lib/leads'
 
 /**
  * POST /api/ai/discover — PHASE 1 of AI discovery: find candidate leads.
@@ -164,9 +165,13 @@ export async function POST(req: Request) {
       )
     }
 
-    const [org, existingKeys] = await Promise.all([
+    const purposeOid = purpose._id!
+    const [org, existingKeys, leadKeys] = await Promise.all([
       loadOrgContext(orgId),
       loadExistingKeys(orgId),
+      // Leads already saved for this purpose: no need to spend a verification
+      // on them again (Re-check on the lead itself does that on demand).
+      loadLeadKeys(orgId, purposeOid),
     ])
 
     const client = getAnthropic()
@@ -177,9 +182,10 @@ export async function POST(req: Request) {
     const base = requestBaseFor('discover')
     const createParams = {
       ...base,
-      max_tokens: 4000,
-      // Thinking off: this is a fast shortlisting pass. The prompt's explicit
-      tools: [{ ...WEB_SEARCH_TOOL, max_uses: 5 }],
+      max_tokens: 6000,
+      // Fast shortlisting pass. One more search than before now that the
+      // candidate cap is 10; `max_uses` is a ceiling, not a target.
+      tools: [{ ...WEB_SEARCH_TOOL, max_uses: 6 }],
       messages,
     }
 
@@ -218,24 +224,47 @@ export async function POST(req: Request) {
     // spending a verification request on it.
     const seen = new Set<string>()
     const candidates: Candidate[] = []
+    let alreadyLeads = 0
     for (const c of validated) {
       const uKey = normalizeUrl(c.url)
       const nKey = nameKey(c.funder, c.name)
       if (seen.has(uKey) || seen.has(nKey)) continue
       if (existingKeys.has(uKey) || existingKeys.has(nKey)) continue
+      if (leadKeys.has(uKey)) {
+        alreadyLeads++
+        continue
+      }
       seen.add(uKey)
       seen.add(nKey)
       candidates.push(c)
       if (candidates.length >= MAX_CANDIDATES) break
     }
 
+    // PERSIST the funder directory as leads right away — it does not depend
+    // on verification, and it used to vanish on reload. Best-effort per row so
+    // one odd URL can't lose the run. A funder that is already a grant lead
+    // (or already in the pipeline) is left alone.
+    const funderLeads = []
+    for (const f of parsedResult.funders) {
+      const uKey = normalizeUrl(f.url)
+      if (existingKeys.has(uKey)) continue
+      try {
+        const saved = await upsertFunderLead(orgId, purposeOid, f)
+        if (saved) funderLeads.push(leadToClient(saved))
+      } catch (err) {
+        console.warn('[ai/discover] could not save funder lead:', err)
+      }
+    }
+
     return NextResponse.json({
       purpose_id: parsed.data.purpose_id,
       candidates,
       // Leads only — the client verifies each one via /api/ai/discover/verify.
-      skipped_count: validated.length - candidates.length,
+      skipped_count: validated.length - candidates.length - alreadyLeads,
+      already_leads: alreadyLeads,
       // Funders to check by hand — useful even when nothing is open today.
-      funders: parsedResult.funders,
+      // Now saved as leads; returned so the client can show them at once.
+      funders: funderLeads,
     })
   } catch (err) {
     console.error('[ai/discover] failed:', err)

@@ -24,6 +24,7 @@ import {
   BookOpen,
   ExternalLink,
   RefreshCw,
+  Upload,
 } from 'lucide-react'
 import { BudgetPanel } from '@/components/grants/budget-panel'
 import { ActivityPanel } from '@/components/grants/activity-panel'
@@ -42,6 +43,21 @@ interface Grant {
   deadline_loi: string | null
   deadline_full: string | null
   deadline_report: string | null
+  discovered_by?: 'ai' | 'manual'
+  grantsgov_id?: string | null
+  // Discovery carry-over (see lib/types.ts Grant).
+  deadline_kind?: 'fixed' | 'rolling' | 'annual' | 'unknown'
+  next_cycle?: string | null
+  discovery_status?: 'open' | 'recurring' | 'unconfirmed' | null
+  eligibility?: string
+  fit_score?: number | null
+  fit_reasons?: string[]
+}
+
+interface GrantDoc {
+  id: string
+  name: string
+  category: string
 }
 
 interface Field {
@@ -63,6 +79,8 @@ interface Form {
   completed_pct: number
   narrative_draft: string
   loi_draft?: string
+  generated_from?: 'guidelines' | 'requirements'
+  source_document_name?: string
 }
 
 const SOURCE_LABEL: Record<string, string> = { ai: 'AI', kb: 'KB', team: 'edited', empty: '' }
@@ -99,8 +117,13 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
   const [activityKey, setActivityKey] = useState(0)
   const bumpActivity = () => setActivityKey((k) => k + 1)
 
-  // Grant-scoped documents — used to attach a file to file-type fields.
-  const [grantDocs, setGrantDocs] = useState<{ id: string; name: string }[]>([])
+  // Grant-scoped documents — used to attach a file to file-type fields, and to
+  // find the funder's GUIDELINES upload (newest first, as the API returns them).
+  const [grantDocs, setGrantDocs] = useState<GrantDoc[]>([])
+  const guidelinesDoc = grantDocs.find((d) => d.category === 'guidelines') ?? null
+  const guidelinesInput = useRef<HTMLInputElement>(null)
+  const [uploadingGuidelines, setUploadingGuidelines] = useState(false)
+  const [guidelinesNote, setGuidelinesNote] = useState<string | null>(null)
 
   // Editable submission details (when due / where to submit).
   const [details, setDetails] = useState({
@@ -226,9 +249,24 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
   const loadDocs = useCallback(async () => {
     const res = await fetch(`/api/documents?grant_id=${grantId}`)
     if (res.ok) {
-      const data = (await res.json()) as { documents: { id: string; name: string }[] }
-      setGrantDocs(data.documents.map((d) => ({ id: d.id, name: d.name })))
+      const data = (await res.json()) as { documents: GrantDoc[] }
+      setGrantDocs(data.documents.map((d) => ({ id: d.id, name: d.name, category: d.category })))
     }
+  }, [grantId])
+
+  /** Re-read the grant record (after a server-side change to its facts). */
+  const reloadGrant = useCallback(async () => {
+    const g = await fetch(`/api/grants/${grantId}`)
+    if (!g.ok) return
+    const gd: Grant = (await g.json()).grant
+    setGrant(gd)
+    setDetails({
+      url: gd.url ?? '',
+      deadline_loi: gd.deadline_loi?.slice(0, 10) ?? '',
+      deadline_full: gd.deadline_full?.slice(0, 10) ?? '',
+      deadline_report: gd.deadline_report?.slice(0, 10) ?? '',
+    })
+    setFundingSummary(gd.requirements_raw ?? '')
   }, [grantId])
 
   useEffect(() => {
@@ -333,22 +371,73 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
     if (commitNow) void commit('details')
   }
 
+  /**
+   * Build (or rebuild) the application form. The server reads the grant's
+   * guidelines document when one is on file, otherwise the requirements text.
+   * Regenerating replaces fields AND answers, so ask when there is work to lose.
+   */
   async function generate() {
+    const answered = form?.fields.filter((f) => f.answer.trim()).length ?? 0
+    if (
+      answered > 0 &&
+      !confirm(`Regenerating replaces the current fields and ${answered} answered field(s). Continue?`)
+    ) {
+      return
+    }
     setGenerating(true)
     setError(null)
+    setGuidelinesNote(null)
     try {
       const res = await fetch('/api/ai/generate-form', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ grant_id: grantId }),
       })
-      const data = await readApiJson<{ form: Form }>(res, 'Generation')
+      const data = await readApiJson<{
+        form: Form
+        source?: 'guidelines' | 'requirements'
+        requirements_updated?: boolean
+      }>(res, 'Generation')
       setForm(data.form)
+      // The guidelines digest replaced "what they fund" — show the new text.
+      if (data.requirements_updated) {
+        pending.current.delete('summary')
+        await reloadGrant()
+      }
       bumpActivity()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation failed.')
     } finally {
       setGenerating(false)
+    }
+  }
+
+  /** Upload the funder's guidelines (PDF or text) and attach it to this grant. */
+  async function onGuidelinesFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingGuidelines(true)
+    setGuidelinesNote(null)
+    setError(null)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      fd.append('category', 'guidelines')
+      fd.append('grant_id', grantId)
+      const res = await fetch('/api/documents', { method: 'POST', body: fd })
+      await readApiJson(res, 'Upload')
+      await loadDocs()
+      bumpActivity()
+      setGuidelinesNote(
+        form
+          ? `"${file.name}" is on file. Click Regenerate form to rebuild the fields from it.`
+          : `"${file.name}" is on file. Click Generate form to build the fields from it.`
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed.')
+    } finally {
+      setUploadingGuidelines(false)
+      if (guidelinesInput.current) guidelinesInput.current.value = ''
     }
   }
 
@@ -510,19 +599,8 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
           `Updated: ${(d.changed ?? []).join(', ')}.${d.next_cycle ? ` Next cycle: ${d.next_cycle}.` : ''}`
         )
         // Re-read the grant so the refreshed deadline and requirements show
-        // immediately. (Loading lives in an inline effect, so pull it here.)
-        const g = await fetch(`/api/grants/${grantId}`)
-        if (g.ok) {
-          const gd: Grant = (await g.json()).grant
-          setGrant(gd)
-          setDetails({
-            url: gd.url ?? '',
-            deadline_loi: gd.deadline_loi?.slice(0, 10) ?? '',
-            deadline_full: gd.deadline_full?.slice(0, 10) ?? '',
-            deadline_report: gd.deadline_report?.slice(0, 10) ?? '',
-          })
-          setFundingSummary(gd.requirements_raw ?? '')
-        }
+        // immediately.
+        await reloadGrant()
       } else {
         setRefreshNote(
           d.reason ||
@@ -716,6 +794,30 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
         <p className="text-sm text-muted-foreground">
           {grant?.funder} · <span className="capitalize">{grant?.funder_type}</span>
         </p>
+        {/* What discovery learned, so it is never lost between the leads list
+            and the workspace: tier, deadline type, next cycle, fit. */}
+        {grant &&
+          (grant.discovery_status ||
+            grant.next_cycle ||
+            grant.fit_score != null ||
+            (grant.deadline_kind && grant.deadline_kind !== 'unknown' && grant.deadline_kind !== 'fixed')) && (
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {grant.discovery_status === 'open' && <Badge color="emerald">Open now</Badge>}
+                {grant.discovery_status === 'recurring' && <Badge color="amber">Annual — between cycles</Badge>}
+                {grant.discovery_status === 'unconfirmed' && <Badge color="zinc">Needs checking</Badge>}
+                {grant.deadline_kind === 'rolling' && <Badge color="sky">Rolling deadline</Badge>}
+                {grant.deadline_kind === 'annual' && !grant.discovery_status && <Badge color="amber">Annual program</Badge>}
+                {grant.fit_score != null && <Badge color="blue">Fit {grant.fit_score}/100</Badge>}
+                {grant.next_cycle && (
+                  <span className="text-xs text-muted-foreground">Next cycle: {grant.next_cycle}</span>
+                )}
+              </div>
+              {grant.fit_reasons && grant.fit_reasons.length > 0 && (
+                <p className="text-xs text-muted-foreground">{grant.fit_reasons.join(' · ')}</p>
+              )}
+            </div>
+          )}
       </div>
 
       {/* Submission & deadlines — when it's due and where to submit */}
@@ -783,13 +885,26 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
             </div>
           </div>
 
-          {/* Pull the funder's CURRENT details back in. Most foundation grants
-              are annual, so a tracked grant can sit here for months with last
-              year's dates on it; this updates them without retyping. It only
-              touches funder-published facts — never your status, notes or
-              drafts. */}
-          <div className="space-y-1 rounded-md border border-dashed p-3">
+        </CardContent>
+      </Card>
+
+      {/* FUNDER GUIDELINES — the ONE place every grant's source material is
+          managed, whatever the grant came from (AI discovery, Grants.gov, or
+          typed in). Three ways to fill it, same result: the text below feeds
+          the form builder, narrative, LOI and polish; an uploaded guidelines
+          document is read directly by the form builder and the summary. */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Funder guidelines &amp; what they fund</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2 rounded-md border border-dashed p-3">
+            <p className="text-xs font-medium text-muted-foreground">Sources</p>
             <div className="flex flex-wrap items-center gap-2">
+              {/* 1. Read the funder's page. Most foundation grants are annual,
+                  so a tracked grant can sit here for months with last year's
+                  dates; this updates funder-published facts only — never your
+                  status, notes or drafts. */}
               <Button
                 variant="outline"
                 size="sm"
@@ -802,45 +917,82 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
                 ) : (
                   <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                Refresh from source
+                Read funder page
               </Button>
-              <span className="text-xs text-muted-foreground">
-                Re-reads the funder&apos;s page for current deadlines, amounts and requirements.
-              </span>
+              {/* 2. Summarize what's on file (reads the guidelines document
+                  if there is one, Grants.gov detail for federal grants). */}
+              <Button variant="outline" size="sm" onClick={summarizeFunding} disabled={summarizing}>
+                {summarizing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {grant?.grantsgov_id ? 'Summarize from Grants.gov' : 'Summarize with AI'}
+              </Button>
+              {/* 3. Upload the funder's own spec. */}
+              <input
+                ref={guidelinesInput}
+                type="file"
+                hidden
+                accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                onChange={onGuidelinesFile}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => guidelinesInput.current?.click()}
+                disabled={uploadingGuidelines}
+              >
+                {uploadingGuidelines ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {guidelinesDoc ? 'Replace guidelines' : 'Upload guidelines (PDF)'}
+              </Button>
             </div>
+            {guidelinesDoc ? (
+              <p className="text-xs text-muted-foreground">
+                Guidelines on file:{' '}
+                <a
+                  href={`/api/documents/${guidelinesDoc.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium hover:underline"
+                >
+                  {guidelinesDoc.name}
+                </a>
+                . The form builder reads this document directly, so the fields are the funder&apos;s
+                own questions.
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                No guidelines document yet. Upload the funder&apos;s NOFO, RFP or application spec as a
+                PDF and the form will be built from it instead of inferred.
+              </p>
+            )}
             {refreshNote && <p className="text-xs text-muted-foreground">{refreshNote}</p>}
+            {guidelinesNote && <p className="text-xs text-muted-foreground">{guidelinesNote}</p>}
           </div>
 
-        </CardContent>
-      </Card>
-
-      {/* What they fund — funder intent, so wording aligns with their priorities */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">What they fund</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            The funder&apos;s priorities and eligibility. The AI uses this when generating the
-            form and drafting the narrative, so your wording aligns with their intent.
-          </p>
-          <Textarea
-            rows={6}
-            value={fundingSummary}
-            onChange={(e) => editSummary(e.target.value)}
-            onBlur={() => void commit('summary')}
-            readOnly={summarizing}
-            placeholder="What this funder funds, who's eligible, what they favor… or click 'Summarize with AI'."
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={summarizeFunding} disabled={summarizing}>
-              {summarizing ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-              Summarize with AI
-            </Button>
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              What they fund: the funder&apos;s priorities and eligibility. The AI uses this when
+              generating the form and drafting the narrative, so your wording aligns with their intent.
+            </p>
+            <Textarea
+              rows={6}
+              value={fundingSummary}
+              onChange={(e) => editSummary(e.target.value)}
+              onBlur={() => void commit('summary')}
+              readOnly={summarizing}
+              placeholder="What this funder funds, who's eligible, what they favor… or use a source above."
+            />
+            {grant?.eligibility && (
+              <p className="text-xs text-muted-foreground">
+                <span className="font-medium">Eligibility (from the funder):</span> {grant.eligibility}
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -849,6 +1001,7 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
         <Button onClick={generate} disabled={generating}>
           {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
           {form ? 'Regenerate form' : 'Generate form'}
+          {guidelinesDoc ? ' from guidelines' : ''}
         </Button>
         <Button variant="outline" onClick={matchKb} disabled={!form || matching}>
           {matching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
@@ -874,7 +1027,8 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
             No application form yet. Click <span className="font-medium">Generate form</span> to
-            have AI build the field list from this grant&apos;s requirements.
+            have AI build the field list from{' '}
+            {guidelinesDoc ? 'the uploaded guidelines' : 'this grant’s requirements'}.
           </CardContent>
         </Card>
       ) : (
@@ -885,6 +1039,11 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
               <span className="text-muted-foreground">{form.completed_pct}%</span>
             </div>
             <Progress value={form.completed_pct} />
+            {form.generated_from === 'guidelines' && form.source_document_name && (
+              <p className="text-xs text-muted-foreground">
+                Fields built from the funder&apos;s guidelines: {form.source_document_name}
+              </p>
+            )}
           </div>
 
           {/* Pre-export compliance check */}

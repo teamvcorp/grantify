@@ -7,6 +7,7 @@ import type {
   SupportThread,
   Grant,
   GrantForm,
+  GrantLead,
   KnowledgeBaseEntry,
   Org,
   OrgDocument,
@@ -30,6 +31,11 @@ export async function purposes() {
 
 export async function grants() {
   return (await getDb()).collection<Grant>('grants')
+}
+
+/** Saved discovery results (grants + funders) per purpose. ORG-SCOPED. */
+export async function grantLeads() {
+  return (await getDb()).collection<GrantLead>('grant_leads')
 }
 
 export async function grantForms() {

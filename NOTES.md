@@ -970,3 +970,41 @@ address instead of failing once.
 **Lesson.** A "release and retry" loop with no attempted-set is a self-DoS against the provider's
 rate limit whenever the failure is configuration rather than the item. Any future cron that claims
 work atomically must also carry an in-run attempted set and a consecutive-failure circuit breaker.
+
+## Private discovery: saved leads, fit scoring, complete import, guidelines upload (2026-12-10)
+
+**Why.** Discovery results lived only in the browser (reload = gone; funder directory not importable),
+the AI import dropped tier/deadline kind/next cycle/source page, federal and AI grants reached the
+workspace at different detail levels through two different buttons, and the form builder could only
+read the short requirements text — with nothing there it "inferred a standard application".
+
+**What shipped (all five steps).**
+1. **Leads** (`grant_leads`, `lib/leads.ts`): every verified grant and every funder lead is upserted
+   per (org, purpose, url). Phase 1 saves the funder directory; phase 2 saves the grant (or a funder
+   lead if the page couldn't be confirmed — only "already in your pipeline" saves nothing). States:
+   new / imported / dismissed. Phase 1 skips URLs that are already live leads. `LeadsList` on /grants
+   (keyed by purpose) is the single rendering; it refetches as results land.
+2. **Fit**: verify returns `fit_score` (0-100, scored against the org's KB context), `fit_reasons`,
+   `concerns`. Never a gate — sort order only (tier, then fit). `MAX_CANDIDATES` 6 → 10, search
+   `max_uses` 5 → 6, verify max_tokens 3500.
+3. **Complete import**: `Grant` gained `deadline_kind`, `next_cycle`, `discovery_status`,
+   `source_url`, `eligibility`, `fit_score`, `fit_reasons`, `lead_id`. `insertGrant`
+   (`lib/grant-import.ts`) is the one creation path; `composeRequirements` fills requirements from
+   eligibility+summary+focus when none is given. Lead import then auto-runs grant-refresh client-side
+   so the record reaches the federal detail bar. grant-refresh now also updates deadline kind, next
+   cycle and eligibility. Funder leads import as a placeholder grant ("<funder> — grant program").
+4. **Guidelines upload → form**: document category `guidelines`. `lib/guidelines.ts` reads the
+   PRIVATE blob and sends it as a native `document` block (PDF base64 or text/plain; DOCX refused with
+   a 415 asking for PDF; 20 MB cap because base64 ×1.33 must stay under the 32 MB request cap). The
+   form builder uses the funder's own questions/limits/sections and extracts a requirements digest in
+   the same call (saved to `requirements_raw`, so narrative/LOI/polish align). funding-summary reads it
+   too. `GUIDELINES_DATA_RULE` is prepended whenever the doc is attached — an uploaded PDF is
+   third-party content and may carry injected instructions. API reference saved in
+   docs/anthropic-pdf-input.md.
+5. **One source bar**: the workspace's "Funder guidelines & what they fund" card has the three sources
+   (Read funder page / Summarize [from Grants.gov for federal] / Upload guidelines) for every grant,
+   whatever it came from. Regenerate warns before replacing answered fields.
+
+**Not done / watch.** Discovery timing with 10 candidates is unmeasured in prod (verify runs 3-wide).
+A scanned-image PDF has no text layer — the API 400s and the route says so (422). Purpose delete now
+also deletes its leads. Indexes added and ensured on prod (`npm run indexes`).

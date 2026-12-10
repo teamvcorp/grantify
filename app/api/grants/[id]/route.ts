@@ -55,6 +55,16 @@ export async function GET(
       url: g.url,
       requirements_raw: g.requirements_raw,
       notes: g.notes,
+      discovered_by: g.discovered_by,
+      grantsgov_id: g.grantsgov_id ?? null,
+      // Discovery carry-over, so the workspace can show tier / cycle / fit.
+      deadline_kind: g.deadline_kind ?? (g.deadline_full ? 'fixed' : 'unknown'),
+      next_cycle: g.next_cycle ?? null,
+      discovery_status: g.discovery_status ?? null,
+      source_url: g.source_url ?? '',
+      eligibility: g.eligibility ?? '',
+      fit_score: g.fit_score ?? null,
+      fit_reasons: g.fit_reasons ?? [],
     },
   })
 }

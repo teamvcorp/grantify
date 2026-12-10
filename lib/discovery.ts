@@ -19,8 +19,13 @@ import { getActiveInstructions, getCompanyContext } from './org-ai'
  * (`maxDuration = 300` only applies on Vercel Pro; Hobby clamps to 60s.)
  */
 
-/** Cap on candidates per run — bounds both cost and total wall-clock. */
-export const MAX_CANDIDATES = 6
+/**
+ * Cap on candidates per run — bounds both cost and total wall-clock. Raised
+ * from 6 once results persisted as leads: a bigger net is worth it when
+ * nothing found is thrown away between runs. Verification runs 3-wide on the
+ * client, so 10 candidates is ~4 rounds of short requests.
+ */
+export const MAX_CANDIDATES = 10
 
 /** A lead from phase 1: enough to go and verify, not yet trusted. */
 export const Candidate = z.object({
@@ -67,6 +72,14 @@ export const DiscoveredGrant = z.object({
   eligibility: z.string().trim().default('').catch(''),
   focus_areas: z.array(z.string()).default([]).catch([]),
   summary: z.string().default('').catch(''),
+  /**
+   * FIT, judged against the applicant's own knowledge base (org context is in
+   * the verify prompt). 0-100 plus the reasons either way, so the user can
+   * rank a long leads list without opening every page. Never a gate.
+   */
+  fit_score: z.number().int().min(0).max(100).nullable().default(null).catch(null),
+  fit_reasons: z.array(z.string().trim().min(1)).max(6).default([]).catch([]),
+  concerns: z.array(z.string().trim().min(1)).max(6).default([]).catch([]),
 })
 export type DiscoveredGrant = z.infer<typeof DiscoveredGrant>
 
@@ -283,6 +296,14 @@ export async function qualifyOne(
   const { source_url: _src, ...rest } = g
   void _src
   return { ok: true, grant: { ...rest, deadline, status, status_note: statusNote } }
+}
+
+/**
+ * Dedup keys for a funder directory entry or candidate, matching the keys
+ * `loadExistingKeys` builds, so the same test works for grants and leads.
+ */
+export function keysFor(funder: string, name: string, url: string): [string, string] {
+  return [normalizeUrl(url), nameKey(funder, name)]
 }
 
 /**

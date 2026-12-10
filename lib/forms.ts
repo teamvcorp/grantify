@@ -24,5 +24,8 @@ export function formToClient(f: GrantForm) {
       : null,
     loi_draft: f.loi_draft ?? '',
     generated_at: f.generated_at ? f.generated_at.toISOString() : null,
+    generated_from: f.generated_from ?? 'requirements',
+    source_document_id: f.source_document_id ? f.source_document_id.toString() : null,
+    source_document_name: f.source_document_name ?? '',
   }
 }

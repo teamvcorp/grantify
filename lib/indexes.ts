@@ -25,6 +25,10 @@ export async function ensureIndexes(log: (line: string) => void = () => {}): Pro
     { collection: 'grants', keys: { org_id: 1, status: 1 } },
     { collection: 'knowledge_base', keys: { org_id: 1 } },
     { collection: 'documents', keys: { org_id: 1, grant_id: 1 } },
+    // Discovery leads: the per-purpose list, and one lead per URL per purpose
+    // so re-running discovery updates instead of duplicating.
+    { collection: 'grant_leads', keys: { org_id: 1, purpose_id: 1, state: 1 } },
+    { collection: 'grant_leads', keys: { org_id: 1, purpose_id: 1, url_key: 1 }, options: { unique: true } },
     { collection: 'activities', keys: { org_id: 1, grant_id: 1 } },
     // Support messaging (customer list, admin inbox, thread view).
     { collection: 'support_threads', keys: { org_id: 1, last_message_at: -1 } },

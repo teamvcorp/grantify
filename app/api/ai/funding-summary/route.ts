@@ -7,16 +7,24 @@ import { grants } from '@/lib/collections'
 import { fetchGrantsGovOpportunity } from '@/lib/grantsgov'
 import { hasCredits, chargeUsage } from '@/lib/credits'
 import { getActiveInstructions, instructionsBlock, PLAIN_TEXT_RULE } from '@/lib/org-ai'
+import {
+  GUIDELINES_DATA_RULE,
+  GuidelinesError,
+  findGuidelinesDoc,
+  guidelinesBlock,
+} from '@/lib/guidelines'
+import type Anthropic from '@anthropic-ai/sdk'
 
 /**
  * POST /api/ai/funding-summary
- * Summarize what a funder funds by READING the grant's own guidelines — the
- * live Grants.gov opportunity details for federal grants, otherwise the stored
- * requirements/notes. No web search (that was slow and could hang); this is a
- * single fast summarization. Saves to the grant's `requirements_raw`.
+ * Summarize what a funder funds by READING the grant's own guidelines — an
+ * uploaded guidelines document if the grant has one, the live Grants.gov
+ * opportunity details for federal grants, otherwise the stored requirements
+ * and notes. No web search (that was slow and could hang); this is a single
+ * summarization. Saves to the grant's `requirements_raw`.
  */
 export const runtime = 'nodejs'
-export const maxDuration = 60
+export const maxDuration = 120
 
 const BodySchema = z.object({ grant_id: z.string().min(1) })
 
@@ -63,8 +71,19 @@ export async function POST(req: Request) {
       }
     }
 
+    // An uploaded guidelines document is the best source of all — read it directly.
+    let docBlock: Anthropic.DocumentBlockParam | null = null
+    try {
+      const doc = await findGuidelinesDoc(orgId, grantId)
+      if (doc) docBlock = await guidelinesBlock(doc)
+    } catch (err) {
+      if (!(err instanceof GuidelinesError)) throw err
+      // An unreadable upload shouldn't block the summary — fall back to text.
+      console.warn('[ai/funding-summary] guidelines skipped:', err.message)
+    }
+
     const instructions = await getActiveInstructions(orgId)
-    const prompt = `Summarize what this funder funds, reading ONLY the grant guidelines provided below. Do not invent details; if something isn't present, omit it. If the guidelines are sparse, give a brief summary based on the funder name and type without fabricating specifics.
+    const prompt = `${docBlock ? `${GUIDELINES_DATA_RULE}\n\n` : ''}Summarize what this funder funds, reading ONLY the ${docBlock ? 'attached guidelines document and the' : ''} grant guidelines provided below. Do not invent details; if something isn't present, omit it. If the guidelines are sparse, give a brief summary based on the funder name and type without fabricating specifics.
 ${instructionsBlock(instructions)}
 GRANT: ${grant.name}
 FUNDER: ${grant.funder} (${grant.funder_type})
@@ -84,8 +103,13 @@ ${sourceText || '(no detailed guidelines on file — summarize at a high level f
     const base = requestBaseFor('funding-summary')
     const response = await client.messages.create({
       ...base,
-      max_tokens: 2000,
-      messages: [{ role: 'user', content: prompt }],
+      max_tokens: 2500,
+      messages: [
+        {
+          role: 'user',
+          content: docBlock ? [docBlock, { type: 'text', text: prompt }] : prompt,
+        },
+      ],
     })
     await chargeUsage(orgId, base.model, response.usage)
 

@@ -14,6 +14,12 @@ import type { ObjectId } from 'mongodb'
 
 export type FunderType = 'federal' | 'foundation' | 'state' | 'corporate' | 'other'
 
+/** How a funder states its deadline. 'annual' = recurring, current cycle closed. */
+export type DeadlineKind = 'fixed' | 'rolling' | 'annual' | 'unknown'
+
+/** Discovery confidence tier (see lib/discovery.ts). */
+export type DiscoveryTier = 'open' | 'recurring' | 'unconfirmed'
+
 export type GrantStatus =
   | 'discovered'
   | 'reviewing'
@@ -38,6 +44,8 @@ export type DocumentCategory =
   | 'narrative'
   | 'budget'
   | 'support_letter'
+  // The funder's own guidelines / application spec. Read by generate-form.
+  | 'guidelines'
   | 'other'
 
 export type KbCategory =
@@ -95,8 +103,69 @@ export interface Grant {
   discovered_by: 'ai' | 'manual'
   /** Grants.gov opportunity id when discovered via the Grants.gov API. */
   grantsgov_id?: string | null
+  // ---- Carried over from AI discovery so nothing verified is lost on import ----
+  /** How the funder states the deadline; `deadline_full` is only set for 'fixed'. */
+  deadline_kind?: DeadlineKind
+  /** Free text from the funder page about when the next round opens. */
+  next_cycle?: string | null
+  /** Tier at discovery time (open / recurring / unconfirmed). */
+  discovery_status?: DiscoveryTier | null
+  /** The page the verifier actually read (may differ from the application url). */
+  source_url?: string
+  /** Who may apply, in the funder's words. Kept separate from requirements_raw. */
+  eligibility?: string
+  /** 0-100 fit judged against the org's knowledge base at discovery time. */
+  fit_score?: number | null
+  fit_reasons?: string[]
+  /** The lead this grant was imported from, if any. */
+  lead_id?: ObjectId | null
   created_at: Date
   updated_at: Date
+}
+
+/**
+ * A saved discovery result — the "list of potential grants" the user decides
+ * on. One per (org, purpose, url). Two kinds share the collection:
+ *   grant  — a specific program the verifier opened and tiered
+ *   funder — an organization known to run grants, no specific opportunity
+ * Leads persist across runs and reloads; Import turns one into a Grant and
+ * keeps the link so discovery never re-offers it.
+ */
+export interface GrantLead {
+  _id?: ObjectId
+  org_id: ObjectId
+  purpose_id: ObjectId
+  kind: 'grant' | 'funder'
+  /** Dedup key: normalized url (lib/discovery.ts normalizeUrl). */
+  url_key: string
+  name: string
+  funder: string
+  funder_type: FunderType
+  url: string
+  source_url: string
+  amount_min: number | null
+  amount_max: number | null
+  deadline_kind: DeadlineKind
+  /** ISO YYYY-MM-DD when deadline_kind is 'fixed'. */
+  deadline: string | null
+  next_cycle: string | null
+  eligibility: string
+  focus_areas: string[]
+  summary: string
+  /** Funder leads: what they fund / when their cycle opens. */
+  focus: string
+  cycle: string
+  tier: DiscoveryTier | null
+  tier_note: string
+  fit_score: number | null
+  fit_reasons: string[]
+  concerns: string[]
+  state: 'new' | 'imported' | 'dismissed'
+  grant_id: ObjectId | null
+  found_at: Date
+  updated_at: Date
+  /** Last time a verifier re-read the page (null for funder leads). */
+  verified_at: Date | null
 }
 
 export interface GrantFormField {
@@ -127,6 +196,11 @@ export interface GrantForm {
   narrative_generated_at: Date | null
   /** AI-drafted Letter of Intent (short cover letter to the funder). */
   loi_draft?: string
+  /** Where the field list came from last time it was generated. */
+  generated_from?: 'guidelines' | 'requirements'
+  /** The guidelines document the fields were built from, if any. */
+  source_document_id?: ObjectId | null
+  source_document_name?: string
 }
 
 export interface KnowledgeBaseEntry {

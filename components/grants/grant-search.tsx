@@ -7,7 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/catalyst/badge'
 import { Select } from '@/components/catalyst/select'
 import { Search, Loader2, ExternalLink, Sparkles, Plus, Check } from 'lucide-react'
-import { funderColor } from '@/lib/ui'
+import { LeadsList } from '@/components/grants/leads-list'
 import {
   GRANTS_GOV_CATEGORIES,
   GRANTS_GOV_ELIGIBILITIES,
@@ -31,32 +31,6 @@ interface PurposeOption {
   name: string
 }
 
-interface AiResult {
-  name: string
-  funder: string
-  funder_type: 'federal' | 'foundation' | 'state' | 'corporate' | 'other'
-  amount_min: number | null
-  amount_max: number | null
-  deadline_kind: 'fixed' | 'rolling' | 'annual' | 'unknown'
-  deadline: string | null
-  next_cycle?: string | null
-  /** Confidence tier — nothing real is dropped any more, it is labelled. */
-  status?: 'open' | 'recurring' | 'unconfirmed'
-  status_note?: string
-  url: string
-  eligibility: string
-  focus_areas: string[]
-  summary: string
-}
-
-/** A funder known to run grant programs, to work through by hand. */
-interface FunderLead {
-  funder: string
-  url: string
-  focus: string
-  cycle: string
-  funder_type: 'federal' | 'foundation' | 'state' | 'corporate' | 'other'
-}
 
 /** Exactly what was sent for one federal search, so paging can replay it. */
 interface FederalQuery {
@@ -92,14 +66,6 @@ function formatDate(value: string | null): string {
     : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-function formatAmount(min: number | null, max: number | null): string {
-  const fmt = (n: number) => `$${n.toLocaleString()}`
-  if (min != null && max != null) return `${fmt(min)} – ${fmt(max)}`
-  if (max != null) return `up to ${fmt(max)}`
-  if (min != null) return `from ${fmt(min)}`
-  return 'Amount varies'
-}
-
 export function GrantSearch({ onImported }: { onImported?: () => void }) {
   // Shared: which purpose imports/discovery target.
   const [purposes, setPurposes] = useState<PurposeOption[] | null>(null)
@@ -129,15 +95,17 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
   const [page, setPage] = useState(0)
   const [submittedQuery, setSubmittedQuery] = useState<FederalQuery | null>(null)
 
-  // AI (Claude) discovery.
+  // AI (Claude) discovery. Results are SAVED server-side as leads; the list
+  // below re-reads them whenever `leadsKey` changes, so verified grants and
+  // funders appear as they land and survive a reload.
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
-  const [aiResults, setAiResults] = useState<AiResult[] | null>(null)
+  const [aiFound, setAiFound] = useState(0)
   const [aiExcluded, setAiExcluded] = useState(0)
   // Verification progress, so a multi-minute run isn't a blank spinner.
   const [aiProgress, setAiProgress] = useState<{ done: number; total: number } | null>(null)
-  // Funders worth checking by hand — useful even when nothing is open today.
-  const [funders, setFunders] = useState<FunderLead[] | null>(null)
+  const [leadsKey, setLeadsKey] = useState(0)
+  const bumpLeads = () => setLeadsKey((k) => k + 1)
 
   useEffect(() => {
     fetch('/api/purposes')
@@ -246,10 +214,9 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
     if (!purposeId) return
     setAiLoading(true)
     setAiError(null)
-    setAiResults([]) // start empty so verified grants can stream in
+    setAiFound(0)
     setAiExcluded(0)
     setAiProgress(null)
-    setFunders(null)
 
     // Read as text first: a platform 5xx (e.g. timeout) returns a non-JSON body,
     // which res.json() would choke on with a confusing parse error.
@@ -260,27 +227,6 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
       } catch {
         return null
       }
-    }
-
-    /**
-     * A candidate we could not verify is demoted to the directory rather than
-     * dropped. Dedupes by URL so it can't appear twice.
-     */
-    function demoteToDirectory(c: { name: string; funder: string; url: string }) {
-      setFunders((prev) => {
-        const list = prev ?? []
-        if (list.some((f) => f.url === c.url)) return list
-        return [
-          ...list,
-          {
-            funder: c.funder,
-            url: c.url,
-            focus: c.name,
-            cycle: "couldn't be read automatically — check directly",
-            funder_type: 'other' as const,
-          },
-        ]
-      })
     }
 
     try {
@@ -294,7 +240,8 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
         error?: string
         candidates?: { name: string; funder: string; url: string }[]
         skipped_count?: number
-        funders?: FunderLead[]
+        already_leads?: number
+        funders?: unknown[]
       } | null = await readJson(res)
 
       if (!res.ok || !data) {
@@ -304,8 +251,8 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
         )
       }
 
-      // Show the directory immediately — it does not depend on verification.
-      setFunders(data.funders ?? null)
+      // The funder directory is saved as leads by the server — show it now.
+      bumpLeads()
       const candidates = data.candidates ?? []
       // Seed the excluded count with what phase 1 already dropped (duplicates
       // of grants you've imported). Workers increment it from here.
@@ -332,19 +279,17 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ purpose_id: purposeId, candidate: candidates[i] }),
             })
-            const vdata: { verified?: boolean; grant?: AiResult } | null = await readJson(vres)
-            if (vres.ok && vdata?.verified && vdata.grant) {
-              const grant = vdata.grant
-              setAiResults((prev) => [...(prev ?? []), grant])
-            } else {
-              // Verification failing is usually the funder's page refusing to
-              // load, not proof the grant isn't real. Demote it to the
-              // check-by-hand list instead of discarding a real funder.
-              demoteToDirectory(candidates[i])
+            const vdata: { verified?: boolean; reason?: string } | null = await readJson(vres)
+            if (vres.ok && vdata?.verified) {
+              setAiFound((n) => n + 1)
+            } else if (vdata?.reason === 'already in your pipeline') {
+              setAiExcluded((n) => n + 1)
             }
+            // Either way the server saved what it learned as a lead (a page
+            // that refused to load becomes a funder-to-check), so just re-read.
+            bumpLeads()
           } catch {
             // One candidate failing must never abort the rest of the run.
-            demoteToDirectory(candidates[i])
           }
           // Functional update: workers finish out of order, so never compute
           // progress from a captured value.
@@ -611,9 +556,9 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
           </h2>
           <p className="text-sm text-muted-foreground">
             Uses Claude to find foundation, state, corporate, and other private grants Grants.gov
-            doesn&apos;t list. Each result is <strong>verified against its real funder page</strong>{' '}
-            and matched to your organization&apos;s profile — anything that can&apos;t be confirmed to
-            a live link, deadline, and eligibility is excluded rather than shown.
+            doesn&apos;t list. Each result is <strong>opened and verified on its real funder page</strong>,
+            scored for fit against your organization&apos;s profile, and saved as a lead below —
+            so every run adds to the list and nothing is lost on reload.
           </p>
         </div>
 
@@ -633,159 +578,21 @@ export function GrantSearch({ onImported }: { onImported?: () => void }) {
         {aiError && (
           <p className="text-sm text-destructive">
             {aiError}
-            {aiResults && aiResults.length > 0
-              ? ' Matches already verified are kept below.'
-              : ''}
+            {aiFound > 0 ? ' Matches already verified are saved below.' : ''}
           </p>
         )}
-
-        {aiResults && aiResults.length > 0 && (
+        {!aiLoading && !aiError && aiProgress === null && (aiFound > 0 || aiExcluded > 0) && (
           <p className="text-sm text-muted-foreground">
-            {aiResults.length} verified {aiResults.length === 1 ? 'match' : 'matches'}
-            {aiExcluded > 0 && ` — ${aiExcluded} excluded for insufficient detail`}.
+            Last run: {aiFound} verified {aiFound === 1 ? 'match' : 'matches'}
+            {aiExcluded > 0 && ` — ${aiExcluded} already in your pipeline`}.
           </p>
         )}
 
-        <div className="space-y-3">
-          {aiResults?.map((r, i) => {
-            const key = `${r.url}-${i}`
-            return (
-              <Card key={key}>
-                <CardContent className="flex items-start justify-between gap-4 py-4">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <a
-                        href={r.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-medium hover:underline"
-                      >
-                        {r.name}
-                        <ExternalLink className="ml-1 inline h-3 w-3 align-baseline" />
-                      </a>
-                      <Badge color={funderColor(r.funder_type)} className="capitalize">
-                        {r.funder_type}
-                      </Badge>
-                      {/* Tier, not a blanket "Verified". A recurring program
-                          between cycles is a real opportunity to prepare for,
-                          and saying so is more honest than hiding it. */}
-                      {r.status === 'recurring' ? (
-                        <Badge color="amber">Annual — between cycles</Badge>
-                      ) : r.status === 'unconfirmed' ? (
-                        <Badge color="zinc">Needs checking</Badge>
-                      ) : (
-                        <Badge color="emerald">Open now</Badge>
-                      )}
-                      {r.deadline_kind === 'rolling' && <Badge color="sky">Rolling</Badge>}
-                    </div>
-                    <p className="text-sm text-muted-foreground">
-                      {r.funder} · {formatAmount(r.amount_min, r.amount_max)} ·{' '}
-                      {r.deadline_kind === 'rolling'
-                        ? 'Rolling / year-round'
-                        : r.deadline
-                          ? `Closes ${formatDate(r.deadline)}`
-                          : r.deadline_kind === 'annual'
-                            ? 'Annual program'
-                            : 'Deadline not posted'}
-                    </p>
-                    <p className="text-sm">{r.summary}</p>
-                    {/* Why it got its tier, and when to come back. */}
-                    {r.status_note && (
-                      <p className="text-xs text-muted-foreground">{r.status_note}</p>
-                    )}
-                    {r.eligibility ? (
-                      <p className="text-xs text-muted-foreground">
-                        <span className="font-medium">Eligibility:</span> {r.eligibility}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        Eligibility not stated — check the funder&apos;s page.
-                      </p>
-                    )}
-                  </div>
-                  <ImportButton
-                    k={key}
-                    onClick={() =>
-                      importGrant(key, {
-                        name: r.name,
-                        funder: r.funder,
-                        funder_type: r.funder_type,
-                        amount_min: r.amount_min ?? 0,
-                        amount_max: r.amount_max ?? 0,
-                        // Only a fixed date maps to a deadline; rolling stays open.
-                        deadline_full: r.deadline_kind === 'fixed' ? r.deadline : null,
-                        url: r.url,
-                        focus_areas: r.focus_areas,
-                        notes: r.summary,
-                        // Real eligibility/requirements from the verified page — the
-                        // form + narrative tools read this (not the short summary).
-                        requirements_raw: r.eligibility,
-                        discovered_by: 'ai',
-                      })
-                    }
-                  />
-                </CardContent>
-              </Card>
-            )
-          })}
+        {/* THE LEADS LIST — every verified grant and funder for this purpose,
+            saved server-side. Re-reads as `leadsKey` bumps during a run. */}
+        <div className="border-t pt-6">
+          <LeadsList key={purposeId} purposeId={purposeId} refreshKey={leadsKey} onImported={onImported} />
         </div>
-
-        {/* `aiResults` is emptied at the START of a run so results can stream in,
-            so this must not fire while verification is still in progress.
-            It also must not fire when we found funders to check — that is a
-            useful result, not an empty one. */}
-        {aiResults &&
-          aiResults.length === 0 &&
-          !aiLoading &&
-          !aiError &&
-          (!funders || funders.length === 0) && (
-            <p className="text-sm text-muted-foreground">
-              No strong matches found. Try refining the purpose&apos;s focus areas or geography.
-            </p>
-          )}
-
-        {/* FUNDER DIRECTORY. Specific open opportunities are a high bar that
-            most funder pages genuinely cannot meet, so we also hand back a
-            research list: who to approach, what they fund, and when their
-            cycle opens. Useful months before anything is actually open. */}
-        {funders && funders.length > 0 && (
-          <div className="space-y-3 border-t pt-6">
-            <div>
-              <h3 className="font-medium">Funders worth checking yourself</h3>
-              <p className="text-sm text-muted-foreground">
-                {funders.length} organizations known to run grant programs in this area. These
-                don&apos;t have a confirmed open opportunity right now — open them directly, and
-                revisit when their cycle comes round.
-              </p>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {funders.map((f, i) => (
-                <div key={`${f.url}-${i}`} className="rounded-lg border p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href={f.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-medium hover:underline"
-                    >
-                      {f.funder}
-                      <ExternalLink className="ml-1 inline h-3 w-3 align-baseline" />
-                    </a>
-                    <Badge color={funderColor(f.funder_type)} className="capitalize">
-                      {f.funder_type}
-                    </Badge>
-                  </div>
-                  {f.focus && <p className="pt-1 text-sm text-muted-foreground">{f.focus}</p>}
-                  {f.cycle && (
-                    <p className="pt-1 text-xs text-muted-foreground">
-                      <span className="font-medium">Cycle:</span> {f.cycle}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </section>
     </div>
   )

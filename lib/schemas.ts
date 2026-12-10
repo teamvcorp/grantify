@@ -7,6 +7,8 @@ import { isSafeImageDataUri } from './html'
  */
 
 export const FUNDER_TYPES = ['federal', 'foundation', 'state', 'corporate', 'other'] as const
+export const DEADLINE_KINDS = ['fixed', 'rolling', 'annual', 'unknown'] as const
+export const DISCOVERY_TIERS = ['open', 'recurring', 'unconfirmed'] as const
 
 /** Input shape for creating/updating a Purpose (org_id + timestamps are server-set). */
 export const PurposeInput = z.object({
@@ -48,8 +50,19 @@ export const GrantInput = z.object({
   notes: z.string().max(5000).default(''),
   discovered_by: z.enum(['ai', 'manual']).default('manual'),
   grantsgov_id: z.string().nullable().default(null),
+  // Discovery carry-over (all optional so manual/federal imports are unchanged).
+  deadline_kind: z.enum(DEADLINE_KINDS).default('unknown'),
+  next_cycle: z.string().trim().max(500).nullable().default(null),
+  discovery_status: z.enum(DISCOVERY_TIERS).nullable().default(null),
+  source_url: z.string().trim().max(2000).default(''),
+  eligibility: z.string().max(10000).default(''),
+  fit_score: z.number().int().min(0).max(100).nullable().default(null),
+  fit_reasons: z.array(z.string().trim().min(1).max(500)).max(10).default([]),
 })
 export type GrantInput = z.infer<typeof GrantInput>
+
+/** Lead state changes a user can make (import has its own route). */
+export const LeadPatch = z.object({ state: z.enum(['new', 'dismissed']) })
 
 /** Partial update — tracker (status/phase/notes) + submission details. */
 export const GrantPatch = z
@@ -59,6 +72,9 @@ export const GrantPatch = z
     notes: z.string().max(5000),
     // "What they fund" / funder intent — also read by the AI form + narrative.
     requirements_raw: z.string().max(20000),
+    eligibility: z.string().max(10000),
+    deadline_kind: z.enum(DEADLINE_KINDS),
+    next_cycle: z.string().trim().max(500).nullable(),
     url: z.string().trim().max(2000),
     // ISO date strings (or null to clear); converted to Date server-side.
     deadline_loi: z.string().nullable(),
@@ -143,6 +159,7 @@ export const DOCUMENT_CATEGORIES = [
   'narrative',
   'budget',
   'support_letter',
+  'guidelines',
   'other',
 ] as const
 

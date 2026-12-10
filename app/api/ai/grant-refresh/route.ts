@@ -191,6 +191,19 @@ export async function POST(req: Request) {
       set.deadline_full = null
       changed.push('deadline cleared (now rolling)')
     }
+    // The deadline's KIND and the next-cycle note are facts from the page too.
+    if (x.deadline_kind !== 'unknown' && x.deadline_kind !== (grant.deadline_kind ?? 'unknown')) {
+      set.deadline_kind = x.deadline_kind
+      changed.push(`deadline type (${x.deadline_kind})`)
+    }
+    if (x.next_cycle && x.next_cycle !== (grant.next_cycle ?? null)) {
+      set.next_cycle = x.next_cycle
+      changed.push('next cycle')
+    }
+    if (x.eligibility && x.eligibility !== (grant.eligibility ?? '')) {
+      set.eligibility = x.eligibility
+      changed.push('eligibility')
+    }
 
     if (x.amount_min != null && x.amount_min !== grant.amount_min) {
       set.amount_min = x.amount_min

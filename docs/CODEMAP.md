@@ -89,7 +89,10 @@ status). `lib/support.ts`: `appendMessage` (user reply → open, admin reply →
 | `org-ai.ts` | `getActiveInstructions`, `getCompanyContext(orgId, limit, purposeId?)` (pass the grant's purpose_id in grant-scoped routes — drops other projects' non-mission entries), **`getScopedKb`** (KB labelled project/org/other), `getOrgMission`, `instructionsBlock()`, `PLAIN_TEXT_RULE` (append to prose prompts). |
 | `discovery.ts` | Candidate/DiscoveredGrant/FunderLead schemas, `qualifyOne` (tiers open/recurring/unconfirmed; hard-drops only dead/dup/non-http), **`isFetchableUrl` (SSRF guard — use before ANY server fetch of a user/AI URL)**, `isLive`, `loadExistingKeys`, `loadOrgContext`, `normalizeUrl`, `nameKey`. |
 | `grantsgov.ts` | `searchGrantsGov` (throws on commas), `buildFederalQueryFromPurpose` (+ fallback ladder, no single-word rung), `countFederalMatches`, `countFederalForPurpose`, `relevanceScore`, `fetchGrantsGovOpportunity`, `parseGrantsGovDate`, `grantsGovUrl`. Client-safe code lists: `grantsgov-codes.ts`. |
-| `forms.ts` | `completedPct`, `formToClient`. |
+| `forms.ts` | `completedPct`, `formToClient` (+ `generated_from`, `source_document_name`). |
+| `leads.ts` | Saved discovery results (`grant_leads`): `upsertGrantLead`, `upsertFunderLead` (never downgrades a grant lead, never touches state), `loadLeadKeys`, `sortLeads` (open→recurring→unconfirmed, fit desc), `leadToClient`. Always pass org_id. |
+| `grant-import.ts` | **`insertGrant`** — the ONE way a grant is created (POST /api/grants and lead import both call it); `composeRequirements` (eligibility+summary+focus → requirements_raw when none given); `grantToClient`. |
+| `guidelines.ts` | Funder guidelines document → Claude `document` block: `findGuidelinesDoc(orgId, grantId, documentId?)` (loads with org+grant), `guidelinesBlock(doc)` (reads the PRIVATE blob; PDF base64 or text; 20 MB cap; `GuidelinesError` carries an HTTP status), `GUIDELINES_DATA_RULE` (prompt-injection guard — include in every prompt that attaches the doc). Reference: docs/anthropic-pdf-input.md. |
 | `kb-promote.ts` | `promoteFormToKb` (manual route + auto on status→submitted). |
 | `grant-render.ts` | `renderGrantHtml` for email. |
 | `html.ts` (client-safe) | **`escapeHtml`** (attribute-safe — use for ANY string-built HTML: print window, emails), **`isSafeImageDataUri`** + `LOGO_MIME_TYPES` (raster only, no SVG). |
@@ -107,13 +110,18 @@ status). `lib/support.ts`: `appendMessage` (user reply → open, admin reply →
 ## Routes (app/api) — one line each
 
 AI (all: auth → org-scoped load → `hasCredits` 402 → `requestBaseFor` → `chargeUsage`):
-`ai/discover` (phase 1, web_search, returns candidates + funders directory) · `ai/discover/verify` (phase 2, ONE
-candidate, web_fetch, `qualifyOne`) · `ai/generate-form` · `ai/match-kb` · `ai/draft-narrative` (STREAMS, `STREAM_DONE`,
-`continue_from`) · `ai/draft-loi` · `ai/polish-field` · `ai/funding-summary` (Grants.gov detail for federal, no web) ·
-`ai/grant-refresh` (web_fetch the grant's URL, updates only funder facts) · `ai/purpose-assist` (draft one purpose +
+`ai/discover` (phase 1, web_search, up to 10 candidates; SAVES the funder directory as leads; skips URLs already leads) ·
+`ai/discover/verify` (phase 2, ONE candidate, web_fetch, `qualifyOne`, fit_score/reasons/concerns; SAVES a grant lead, or a
+funder lead when the page can't be confirmed) · `ai/generate-form` (reads the grant's `guidelines` document as a native PDF
+block when one is on file — `document_id` / `use_guidelines:false` to override — and also extracts `requirements_raw` from it;
+else builds from requirements text) · `ai/match-kb` · `ai/draft-narrative` (STREAMS, `STREAM_DONE`,
+`continue_from`) · `ai/draft-loi` · `ai/polish-field` · `ai/funding-summary` (guidelines doc if present, Grants.gov detail for federal, no web) ·
+`ai/grant-refresh` (web_fetch the grant's URL, updates only funder facts incl. deadline_kind/next_cycle/eligibility) · `ai/purpose-assist` (draft one purpose +
 federal hit counts) · `ai/purpose-portfolio` (GET mission on file; POST mission → ranked proposals; saves typed mission to KB).
 
-Data: `grants` (GET/POST import, dedupes grantsgov_id) · `grants/[id]` (GET/PATCH/DELETE; status→submitted promotes KB)
+Data: `leads` (GET per purpose, sorted) · `leads/[id]` (PATCH dismiss/restore, DELETE) · `leads/[id]/import` (lead → grant via
+`insertGrant`, carries tier/deadline kind/next cycle/eligibility/fit; funder lead → placeholder grant; client then auto-runs
+grant-refresh) · `grants` (GET/POST import via `insertGrant`, dedupes grantsgov_id) · `grants/[id]` (GET/PATCH/DELETE; status→submitted promotes KB)
 · `grants/[id]/{form,budget,activity,email,promote-kb}` · `grants/search` (Grants.gov, purpose-derived, relaxation ladder,
 `low_confidence`) · `purposes`, `purposes/[id]` (DELETE 409 if grants linked) · `kb`, `kb/[id]` · `documents` (multipart,
 25 MB, blob path `<orgId>/<uuid>-<name>`), `documents/[id]` (GET streams private blob, DELETE) · `org` · `team`, `team/[id]`
@@ -128,9 +136,12 @@ once per user, tracked by `users.welcome_email_sent_at`; atomic claim + 15-min T
 - `/` landing (server, revalidate 3600, JSON-LD, `FundingHero`) · `/login` (client, `useActionState`) · `/register`
   (server force-dynamic → `RegisterForm`) · `(app)/layout` = Sidebar only (no auth check; proxy does it).
 - `/dashboard` server force-dynamic, reads Mongo directly, admin sees `BuyCredits`.
-- `/grants` client page: `GrantPipeline` + `GrantSearch` (bumps a version to refresh). `/grants/[id]` → `GrantWorkspace`
-  (1076 lines: form/KB match/narrative stream/LOI/polish/summary/refresh/email/PDF print + `BudgetPanel`,
-  `GrantDocumentsPanel`, `ActivityPanel`).
+- `/grants` client page: `GrantPipeline` + `GrantSearch` (federal search + AI discovery runner; bumps a version to refresh)
+  which renders `LeadsList` (keyed by purpose; filters To review/Open/Annual/Needs checking/Funders/Imported/Dismissed;
+  Import → `/api/leads/[id]/import` then auto `grant-refresh`; Re-check → verify route; Dismiss/Restore). `/grants/[id]` →
+  `GrantWorkspace` (form/KB match/narrative stream/LOI/polish/email/PDF print + `BudgetPanel`, `GrantDocumentsPanel`,
+  `ActivityPanel`; header shows discovery tier/fit/next cycle; ONE "Funder guidelines & what they fund" card holds the three
+  sources — Read funder page, Summarize, Upload guidelines PDF — and Generate form says "from guidelines" when a doc is on file).
 - `/purposes` → `PurposesManager` (+ AI assist on create only) + `PurposePortfolio`. `/knowledge-base` → `KbManager`.
   `/documents` → `DocumentsManager`. `/settings` → `SettingsManager` (org, logo, AI instructions, team, billing).
 

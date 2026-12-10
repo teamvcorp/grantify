@@ -3,35 +3,16 @@ import { ObjectId } from 'mongodb'
 import { auth } from '@/lib/auth'
 import { grants, purposes } from '@/lib/collections'
 import { GrantInput, GRANT_STATUSES } from '@/lib/schemas'
-import type { Grant, GrantPhase } from '@/lib/types'
+import { grantToClient as toClient, insertGrant } from '@/lib/grant-import'
 
 /**
  * /api/grants — list (GET) and import/create (POST) the org's grants.
- * Both federal (Grants.gov) and AI-discovered grants flow through POST here;
- * the only difference is `discovered_by` and which fields the client fills.
+ * Federal (Grants.gov) results and manual entries flow through POST here;
+ * saved discovery leads import via POST /api/leads/[id]/import. All three end
+ * in `insertGrant` (lib/grant-import.ts) so the stored shape is identical.
  * Multi-tenancy: org_id from the session on every query — see NOTES.md.
  */
 export const runtime = 'nodejs'
-
-function toClient(g: Grant) {
-  return {
-    id: g._id!.toString(),
-    purpose_id: g.purpose_id.toString(),
-    name: g.name,
-    funder: g.funder,
-    funder_type: g.funder_type,
-    amount_min: g.amount_min,
-    amount_max: g.amount_max,
-    status: g.status,
-    phase: g.phase,
-    deadline_full: g.deadline_full ? g.deadline_full.toISOString() : null,
-    url: g.url,
-    focus_areas: g.focus_areas,
-    notes: g.notes,
-    discovered_by: g.discovered_by,
-    grantsgov_id: g.grantsgov_id ?? null,
-  }
-}
 
 export async function GET(req: Request) {
   const session = await auth()
@@ -101,20 +82,6 @@ export async function POST(req: Request) {
     }
   }
 
-  const now = new Date()
-  const { deadline_full, purpose_id: _pid, phase, ...rest } = parsed.data
-  void _pid
-  const res = await col.insertOne({
-    ...rest,
-    phase: phase as GrantPhase,
-    org_id: orgId,
-    purpose_id: purposeId,
-    deadline_loi: null,
-    deadline_full: deadline_full ? new Date(deadline_full) : null,
-    deadline_report: null,
-    created_at: now,
-    updated_at: now,
-  })
-  const created = await col.findOne({ _id: res.insertedId })
-  return NextResponse.json({ grant: toClient(created!) }, { status: 201 })
+  const created = await insertGrant(orgId, purposeId, parsed.data)
+  return NextResponse.json({ grant: toClient(created) }, { status: 201 })
 }

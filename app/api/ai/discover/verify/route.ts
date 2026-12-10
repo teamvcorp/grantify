@@ -20,6 +20,7 @@ import {
   loadOrgContext,
   qualifyOne,
 } from '@/lib/discovery'
+import { leadToClient, upsertFunderLead, upsertGrantLead } from '@/lib/leads'
 
 /**
  * POST /api/ai/discover/verify — PHASE 2: verify ONE candidate from phase 1.
@@ -106,8 +107,16 @@ For a real grant program, return EXACTLY these keys:
   "source_url": string,               // the exact page you opened
   "eligibility": string,              // who may apply, FROM THE PAGE ("" if not stated)
   "focus_areas": string[],
-  "summary": string                   // 1-2 sentences on fit for this organization
+  "summary": string,                  // 1-2 sentences on what the program funds
+  "fit_score": number | null,         // 0-100: how well THIS organization fits, judged
+                                      // against the ORGANIZATION KNOWLEDGE above and the
+                                      // purpose. null only if the page says too little to judge.
+  "fit_reasons": string[],            // up to 4 short, concrete reasons it fits (plain text)
+  "concerns": string[]                // up to 4 short, concrete reasons it might NOT
+                                      // (eligibility gaps, geography, size, timing). "" is fine.
 }
+
+FIT SCORING GUIDE: 85-100 = eligibility clearly met and the program funds exactly this work in this geography; 60-84 = good fit with one open question; 35-59 = partial fit, worth a look; below 35 = a real program but a stretch for this applicant. Score the FIT, not the quality of the page.
 
 If this is NOT a real grant program (page won't load, unrelated page, permanently discontinued, or fabricated), return:
 { "verified": false, "reason": string }
@@ -144,6 +153,8 @@ export async function POST(req: Request) {
     const { candidate } = parsed.data
 
     // Reject an unfetchable/private-network URL before spending anything on it.
+    // Not saved as a lead either: a URL we refuse to fetch is not one we want
+    // to hand the user as a link to open.
     if (!(await isFetchableUrl(candidate.url))) {
       return NextResponse.json({ verified: false, reason: 'link did not resolve' })
     }
@@ -178,7 +189,7 @@ export async function POST(req: Request) {
     const base = requestBaseFor('verify')
     const createParams = {
       ...base,
-      max_tokens: 3000,
+      max_tokens: 3500,
       // Two uses: the candidate page, plus one hop if it redirects to the real
       // program page. Bounded so a single candidate can't run long.
       tools: [{ ...WEB_FETCH_TOOL, max_uses: 2 }],
@@ -199,36 +210,58 @@ export async function POST(req: Request) {
       })
       await chargeUsage(orgId, base.model, response.usage)
     }
-    if (response.stop_reason === 'pause_turn') {
-      return NextResponse.json({ verified: false, reason: 'verification timed out' })
+    /**
+     * A candidate we can't confirm is a normal outcome, not an error — the
+     * client keeps going through the rest of the list either way. It is kept
+     * as a FUNDER lead (not discarded): a page that refuses a bot is usually
+     * still a real funder worth opening by hand. "Already in your pipeline"
+     * is the one case that saves nothing — the user has it already.
+     */
+    const purposeOid = purpose._id!
+    async function demote(reason: string) {
+      if (reason === 'already in your pipeline') {
+        return NextResponse.json({ verified: false, reason })
+      }
+      const saved = await upsertFunderLead(orgId, purposeOid, {
+        funder: candidate.funder,
+        name: candidate.name,
+        url: candidate.url,
+        focus: candidate.name,
+        cycle: "couldn't be read automatically — check directly",
+        funder_type: 'other',
+        note: reason,
+      }).catch(() => null)
+      return NextResponse.json({
+        verified: false,
+        reason,
+        lead: saved ? leadToClient(saved) : null,
+      })
     }
 
-    // A candidate we can't confirm is a normal outcome, not an error — the
-    // client keeps going through the rest of the list either way.
+    if (response.stop_reason === 'pause_turn') return demote('verification timed out')
+
     let raw: unknown
     try {
       raw = parseJsonFromText<unknown>(textFromMessage(response))
     } catch {
-      return NextResponse.json({ verified: false, reason: 'no readable answer' })
+      return demote('no readable answer')
     }
     const outcome = VerifyResponse.safeParse(raw)
-    if (!outcome.success) {
-      return NextResponse.json({ verified: false, reason: 'could not be confirmed' })
-    }
-    if (outcome.data.verified === false) {
-      return NextResponse.json({ verified: false, reason: outcome.data.reason })
-    }
+    if (!outcome.success) return demote('could not be confirmed')
+    if (outcome.data.verified === false) return demote(outcome.data.reason)
 
     const shape = DiscoveredGrant.safeParse(raw)
-    if (!shape.success) {
-      return NextResponse.json({ verified: false, reason: 'incomplete details' })
-    }
+    if (!shape.success) return demote('incomplete details')
 
     const qualified = await qualifyOne(shape.data, existingKeys)
-    if (!qualified.ok) {
-      return NextResponse.json({ verified: false, reason: qualified.reason })
-    }
-    return NextResponse.json({ verified: true, grant: qualified.grant })
+    if (!qualified.ok) return demote(qualified.reason)
+
+    // PERSIST as a lead so it survives reload and accumulates across runs.
+    const lead = await upsertGrantLead(orgId, purposeOid, {
+      ...qualified.grant,
+      source_url: shape.data.source_url,
+    })
+    return NextResponse.json({ verified: true, grant: qualified.grant, lead: leadToClient(lead) })
   } catch (err) {
     console.error('[ai/discover/verify] failed:', err)
     const raw = err instanceof Error ? err.message : ''

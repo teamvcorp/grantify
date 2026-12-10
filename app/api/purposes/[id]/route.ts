@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { ObjectId } from 'mongodb'
 import { auth } from '@/lib/auth'
-import { grants, purposes } from '@/lib/collections'
+import { grantLeads, grants, purposes } from '@/lib/collections'
 import { PurposeInput } from '@/lib/schemas'
 
 /**
@@ -80,5 +80,9 @@ export async function DELETE(
   if (result.deletedCount === 0) {
     return NextResponse.json({ error: 'Purpose not found.' }, { status: 404 })
   }
+  // Discovery leads belong to the purpose; nothing else references them.
+  await (await grantLeads())
+    .deleteMany({ org_id: scope.filter.org_id, purpose_id: scope.filter._id })
+    .catch(() => {})
   return NextResponse.json({ ok: true })
 }
