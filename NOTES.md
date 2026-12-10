@@ -934,3 +934,17 @@ Bodies are rendered as text with `whitespace-pre-wrap`; no HTML is ever interpre
 
 Indexes live in `lib/indexes.ts`; run `npm run indexes` once against prod (needs only MONGODB_URI). The seed is a DEV bootstrap and should not be pointed at production.
 New env (optional): `PLATFORM_ADMIN_EMAILS`, `SUPPORT_EMAIL`, `APP_URL`.
+
+## Monthly feedback email + plan-aware support wording (2026-12-10)
+
+- `GET /api/cron/feedback-emails` (1st of month, 15:00 UTC): three-question check-in to each org's
+  **admin** users. Org is claimed atomically by stamping `feedback_email_last_sent_at`; skipped if
+  stamped within 25 days, opted out (`orgs.feedback_emails_opt_out`, checkbox in Settings →
+  Organization, admin-only via the existing OrgUpdate PATCH), or created within 7 days (they just
+  got the welcome). If no admin could be reached the claim is released. Fails closed without
+  CRON_SECRET. Run-now from /admin/system. Preview: `npm run email:preview:feedback -- out.html`.
+- **Free tier is never promised tech support.** Both emails take `canOpenSupport` (from
+  `lib/plan.ts`): paid → support address + in-app Support link; free → "reply with feedback" plus
+  one quiet, non-pushy line that Basic/Pro include tech support and in-app messaging. The /support
+  page and `/api/support` no longer expose the support address to free orgs, and the 403 copy
+  matches. The welcome cron now looks up the org plan for this.

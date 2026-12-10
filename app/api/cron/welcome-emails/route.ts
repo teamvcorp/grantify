@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { orgs, users } from '@/lib/collections'
 import { emailConfigured, sendEmail } from '@/lib/email'
 import { renderWelcomeEmail } from '@/lib/welcome-email'
+import { canOpenSupport } from '@/lib/plan'
 import type { Org } from '@/lib/types'
 
 /**
@@ -97,6 +98,8 @@ export async function GET(req: Request) {
       orgName: org?.name ?? '',
       appUrl,
       supportEmail,
+      // Free orgs are not promised tech support — see lib/welcome-email.ts.
+      canOpenSupport: canOpenSupport(org?.plan ?? 'free'),
     })
 
     try {

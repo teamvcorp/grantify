@@ -36,6 +36,7 @@ const CONFIG_LABELS: Record<string, string> = {
 const JOB_LABELS: Record<(typeof ADMIN_CRON_JOBS)[number], string> = {
   'funding-stats': 'Refresh landing-page funding stats (Grants.gov)',
   'welcome-emails': 'Send pending welcome emails (up to 200)',
+  'feedback-emails': 'Monthly feedback check-in to org admins (skips orgs emailed in the last 25 days)',
 }
 
 export function SystemPanel() {
@@ -61,6 +62,7 @@ export function SystemPanel() {
 
   async function run(job: (typeof ADMIN_CRON_JOBS)[number]) {
     if (job === 'welcome-emails' && !confirm('Send the welcome email to every user who has not received it yet?')) return
+    if (job === 'feedback-emails' && !confirm('Send the monthly feedback check-in to every eligible org admin now?')) return
     setRunning(job)
     setResult(null)
     try {

@@ -24,7 +24,6 @@ interface ListResponse {
   threads: ThreadSummary[]
   can_open: boolean
   plan: string
-  support_email: string | null
 }
 
 export function SupportCenter() {
@@ -82,19 +81,13 @@ export function SupportCenter() {
         <Card>
           <CardContent className="space-y-2 pt-6 text-sm">
             <p>
-              In-app messaging is included with the Basic and Pro plans. You are on the{' '}
-              <span className="font-medium capitalize">{data.plan}</span> plan.
+              Tech support and in-app messaging with our team are included with the Basic and Pro plans.
+              You are on the <span className="font-medium capitalize">{data.plan}</span> plan.
             </p>
-            {data.support_email ? (
-              <p>
-                You can still reach us by email at{' '}
-                <a className="text-primary underline-offset-2 hover:underline" href={`mailto:${data.support_email}`}>
-                  {data.support_email}
-                </a>
-                .
-              </p>
-            ) : null}
-            <p className="text-muted-foreground">Upgrade from Settings → Plan &amp; billing to message us here.</p>
+            <p className="text-muted-foreground">
+              Upgrade any time from Settings → Plan &amp; billing. Feedback and ideas are always welcome by replying to
+              any email from us.
+            </p>
           </CardContent>
         </Card>
       )}

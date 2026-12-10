@@ -117,7 +117,8 @@ Data: `grants` (GET/POST import, dedupes grantsgov_id) · `grants/[id]` (GET/PAT
 · `grants/[id]/{form,budget,activity,email,promote-kb}` · `grants/search` (Grants.gov, purpose-derived, relaxation ladder,
 `low_confidence`) · `purposes`, `purposes/[id]` (DELETE 409 if grants linked) · `kb`, `kb/[id]` · `documents` (multipart,
 25 MB, blob path `<orgId>/<uuid>-<name>`), `documents/[id]` (GET streams private blob, DELETE) · `org` · `team`, `team/[id]`
-· `billing/{checkout,credits,portal,webhook}` · `cron/funding-stats` · `cron/welcome-emails` (daily 14:00 UTC; sends `lib/welcome-email.ts`
+· `billing/{checkout,credits,portal,webhook}` · `cron/funding-stats` · `cron/feedback-emails` (monthly, 1st 15:00 UTC; `lib/feedback-email.ts` to each org’s ADMINS; org claimed via `feedback_email_last_sent_at`, 25-day min gap, 7-day new-org grace, honours `feedback_emails_opt_out` from Settings; fails closed without CRON_SECRET)
+· `cron/welcome-emails` (daily 14:00 UTC; sends `lib/welcome-email.ts`
 once per user, tracked by `users.welcome_email_sent_at`; atomic claim + 15-min TTL so overlapping runs can't double-send;
 **fails closed** without CRON_SECRET; `SUPPORT_EMAIL`/`APP_URL` optional; preview with `npm run email:preview -- out.html`)
 · `auth/[...nextauth]`.

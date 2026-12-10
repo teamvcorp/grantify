@@ -24,6 +24,12 @@ export interface WelcomeEmailInput {
   appUrl: string
   /** Where replies and support requests go. Also used as the Reply-To. */
   supportEmail: string
+  /**
+   * Paid plan (Basic/Pro)? Only paid orgs are promised tech support and the
+   * in-app Support channel. Free orgs get a feedback line and a quiet note on
+   * what the paid plans include — never a support commitment.
+   */
+  canOpenSupport: boolean
 }
 
 export interface RenderedEmail {
@@ -91,9 +97,15 @@ export function renderWelcomeEmail(input: WelcomeEmailInput): RenderedEmail {
 
   <p>Thank you for being part of the Grant OS rollout${orgName ? ` with <strong>${orgName}</strong>` : ''}. You are using the product while we are still building it, and the feedback from early teams like yours is shaping what we ship next. We appreciate it.</p>
 
-  <h3 style="font-size:16px;margin:24px 0 8px">Need help? Here is how to reach us</h3>
-  <p style="margin:0 0 6px">Tech support and questions: <a href="mailto:${supportEmail}" style="color:#059669">${supportEmail}</a></p>
-  <p style="margin:0 0 6px">Replying to this email also reaches the team.</p>
+  ${
+    input.canOpenSupport
+      ? `<h3 style="font-size:16px;margin:24px 0 8px">Need help? Here is how to reach us</h3>
+  <p style="margin:0 0 6px">Tech support and questions: <a href="mailto:${supportEmail}" style="color:#059669">${supportEmail}</a>, or open <a href="${appUrl}/support" style="color:#059669">Support</a> inside Grant OS.</p>
+  <p style="margin:0 0 6px">Replying to this email also reaches the team.</p>`
+      : `<h3 style="font-size:16px;margin:24px 0 8px">Tell us what you think</h3>
+  <p style="margin:0 0 6px">Replying to this email reaches the people building Grant OS. Feedback and ideas are always welcome.</p>
+  <p style="margin:0 0 6px;color:#57534e">Tech support and in-app messaging with our team are included with the Basic and Pro plans, available any time from Settings.</p>`
+  }
   <p style="margin:0">Sign in any time at <a href="${appUrl}/login" style="color:#059669">${appUrl}/login</a>.</p>
 
   <h3 style="font-size:16px;margin:24px 0 8px">What is new in this release</h3>
@@ -114,9 +126,17 @@ export function renderWelcomeEmail(input: WelcomeEmailInput): RenderedEmail {
     '',
     `Thank you for being part of the Grant OS rollout${input.orgName.trim() ? ` with ${input.orgName.trim()}` : ''}. You are using the product while we are still building it, and the feedback from early teams like yours is shaping what we ship next. We appreciate it.`,
     '',
-    'NEED HELP? HERE IS HOW TO REACH US',
-    `Tech support and questions: ${input.supportEmail.trim()}`,
-    'Replying to this email also reaches the team.',
+    ...(input.canOpenSupport
+      ? [
+          'NEED HELP? HERE IS HOW TO REACH US',
+          `Tech support and questions: ${input.supportEmail.trim()}, or open Support inside Grant OS (${safeOrigin(input.appUrl)}/support).`,
+          'Replying to this email also reaches the team.',
+        ]
+      : [
+          'TELL US WHAT YOU THINK',
+          'Replying to this email reaches the people building Grant OS. Feedback and ideas are always welcome.',
+          'Tech support and in-app messaging with our team are included with the Basic and Pro plans, available any time from Settings.',
+        ]),
     `Sign in any time at ${safeOrigin(input.appUrl)}/login`,
     '',
     'WHAT IS NEW IN THIS RELEASE',

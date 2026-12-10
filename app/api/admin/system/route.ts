@@ -6,6 +6,7 @@ import { billingConfigured } from '@/lib/stripe'
 import { AdminCronRun } from '@/lib/schemas'
 import { GET as runFundingStats } from '@/app/api/cron/funding-stats/route'
 import { GET as runWelcomeEmails } from '@/app/api/cron/welcome-emails/route'
+import { GET as runFeedbackEmails } from '@/app/api/cron/feedback-emails/route'
 
 /**
  * /api/admin/system
@@ -71,7 +72,12 @@ export async function POST(req: Request) {
   })
 
   const started = Date.now()
-  const res = parsed.data.job === 'funding-stats' ? await runFundingStats(fake) : await runWelcomeEmails(fake)
+  const runners = {
+    'funding-stats': runFundingStats,
+    'welcome-emails': runWelcomeEmails,
+    'feedback-emails': runFeedbackEmails,
+  } as const
+  const res = await runners[parsed.data.job](fake)
   const result = await res.json().catch(() => ({}))
   await logAdminAction(gate.admin, 'cron.run', `${parsed.data.job} → HTTP ${res.status} ${JSON.stringify(result).slice(0, 200)}`)
 

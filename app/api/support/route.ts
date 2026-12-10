@@ -5,7 +5,7 @@ import { orgs, supportMessages, supportThreads } from '@/lib/collections'
 import { SupportThreadInput } from '@/lib/schemas'
 import { canOpenSupport } from '@/lib/plan'
 import { checkRateLimit } from '@/lib/rate-limit'
-import { notifyNewCustomerMessage, supportAddress, threadToClient } from '@/lib/support'
+import { notifyNewCustomerMessage, threadToClient } from '@/lib/support'
 import type { SupportThread } from '@/lib/types'
 
 /**
@@ -35,7 +35,8 @@ export async function GET() {
     threads: threads.map(threadToClient),
     can_open: canOpenSupport(plan),
     plan,
-    support_email: supportAddress() || null,
+    // Deliberately no support address here: free orgs are not offered
+    // email support; the page tells them it comes with Basic/Pro.
   })
 }
 
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
   if (!org) return NextResponse.json({ error: 'Organization not found.' }, { status: 404 })
   if (!canOpenSupport(org.plan)) {
     return NextResponse.json(
-      { error: 'In-app support is available on paid plans. Email us instead.', support_email: supportAddress() || null },
+      { error: 'Tech support and in-app messaging are included with the Basic and Pro plans.' },
       { status: 403 }
     )
   }

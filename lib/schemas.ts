@@ -105,6 +105,8 @@ export const OrgUpdate = z.object({
       message: 'Logo must be a PNG, JPG, GIF or WebP image.',
     })
     .optional(),
+  // Opt out of the monthly feedback email (see /api/cron/feedback-emails).
+  feedback_emails_opt_out: z.boolean().optional(),
 })
 
 /** Public self-serve registration — creates a new org + its first admin user. */
@@ -219,7 +221,7 @@ export const AdminSupportPatch = z.object({
   status: z.enum(SUPPORT_STATUSES),
 })
 
-export const ADMIN_CRON_JOBS = ['funding-stats', 'welcome-emails'] as const
+export const ADMIN_CRON_JOBS = ['funding-stats', 'welcome-emails', 'feedback-emails'] as const
 export const AdminCronRun = z.object({
   job: z.enum(ADMIN_CRON_JOBS),
 })

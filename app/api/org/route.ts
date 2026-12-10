@@ -28,6 +28,7 @@ export async function GET() {
       plan: org.plan,
       ai_instructions: org.ai_instructions ?? '',
       logo_url: org.logo_url ?? '',
+      feedback_emails_opt_out: org.feedback_emails_opt_out === true,
     },
     role: session.user.role,
     billing_configured: billingConfigured(),

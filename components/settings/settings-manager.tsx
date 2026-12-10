@@ -39,6 +39,7 @@ export function SettingsManager() {
   const [aiInstructions, setAiInstructions] = useState('')
   const [logoUrl, setLogoUrl] = useState('')
   const [logoError, setLogoError] = useState<string | null>(null)
+  const [feedbackOptOut, setFeedbackOptOut] = useState(false)
   const logoInput = useRef<HTMLInputElement>(null)
   const [plan, setPlan] = useState('free')
   const [billingBusy, setBillingBusy] = useState(false)
@@ -78,6 +79,7 @@ export function SettingsManager() {
           setOrgName(data.org.name)
           setEin(data.org.ein)
           setAiInstructions(data.org.ai_instructions ?? '')
+          setFeedbackOptOut(data.org.feedback_emails_opt_out === true)
           setLogoUrl(data.org.logo_url ?? '')
           setPlan(data.org.plan)
           setRole(data.role)
@@ -130,6 +132,7 @@ export function SettingsManager() {
           ein: ein.trim(),
           ai_instructions: aiInstructions,
           logo_url: logoUrl,
+          feedback_emails_opt_out: feedbackOptOut,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -334,6 +337,25 @@ export function SettingsManager() {
               )}
             </div>
             {logoError && <p className="text-sm text-destructive">{logoError}</p>}
+          </div>
+
+          <div className="space-y-2">
+            <Label>Product emails</Label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={!feedbackOptOut}
+                onChange={(e) => setFeedbackOptOut(!e.target.checked)}
+                disabled={!isAdmin}
+              />
+              <span>
+                Send our admins a short monthly check-in asking for feedback and feature requests.
+                <span className="block text-xs text-muted-foreground">
+                  One email a month, to admin accounts only. Support replies and account emails are not affected.
+                </span>
+              </span>
+            </label>
           </div>
 
           {isAdmin && (

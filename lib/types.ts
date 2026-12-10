@@ -178,6 +178,10 @@ export interface Org {
   ai_instructions?: string
   /** Org logo as a data URI, shown on exported/emailed documents. */
   logo_url?: string
+  /** Admin opted this org out of the monthly feedback email (Settings → Organization). */
+  feedback_emails_opt_out?: boolean
+  /** When the monthly feedback email was last sent to this org's admins (cron idempotency). */
+  feedback_email_last_sent_at?: Date | null
   created_at: Date
 }
 
