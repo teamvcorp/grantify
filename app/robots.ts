@@ -14,6 +14,7 @@ export default function robots(): MetadataRoute.Robots {
       disallow: [
         '/api/',
         '/login',
+        '/reset',
         '/dashboard',
         '/purposes',
         '/grants',

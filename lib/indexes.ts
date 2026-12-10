@@ -15,9 +15,16 @@ import { getDb } from './mongodb'
  */
 export async function ensureIndexes(log: (line: string) => void = () => {}): Promise<void> {
   const db = await getDb()
-  const specs: { collection: string; keys: Record<string, 1 | -1>; options?: { unique?: boolean } }[] = [
+  const specs: {
+    collection: string
+    keys: Record<string, 1 | -1>
+    options?: { unique?: boolean; expireAfterSeconds?: number }
+  }[] = [
     // Unique login identity.
     { collection: 'users', keys: { email: 1 }, options: { unique: true } },
+    // One-time email codes: lookup by email+purpose; Mongo deletes expired rows.
+    { collection: 'login_codes', keys: { email: 1, purpose: 1 } },
+    { collection: 'login_codes', keys: { expires_at: 1 }, options: { expireAfterSeconds: 0 } },
     // Tenant-scoped read paths (every query filters by org_id — see NOTES.md).
     { collection: 'users', keys: { org_id: 1 } },
     { collection: 'purposes', keys: { org_id: 1 } },

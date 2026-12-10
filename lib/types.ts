@@ -259,6 +259,24 @@ export interface Org {
   created_at: Date
 }
 
+export type LoginCodePurpose = 'login' | 'reset'
+
+/**
+ * A one-time emailed code (see lib/login-code.ts). The code itself is never
+ * stored — only its HMAC. A TTL index on `expires_at` removes stale rows.
+ */
+export interface LoginCode {
+  _id?: ObjectId
+  email: string
+  purpose: LoginCodePurpose
+  code_hash: string
+  attempts: number
+  expires_at: Date
+  consumed_at: Date | null
+  created_at: Date
+  ip: string
+}
+
 export interface User {
   _id?: ObjectId
   org_id: ObjectId

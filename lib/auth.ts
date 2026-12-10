@@ -6,6 +6,7 @@ import { ObjectId } from 'mongodb'
 import type { Provider } from 'next-auth/providers'
 import { users } from './collections'
 import { verifyPassword } from './password'
+import { consumeCode } from './login-code'
 import { checkRateLimit, getClientIp, peekRateLimit, resetRateLimit } from './rate-limit'
 
 /**
@@ -57,10 +58,20 @@ function isBootstrapPlatformAdmin(email: string): boolean {
  * SERVER-ONLY: never import this into a client component.
  */
 
-const credentialsSchema = z.object({
-  email: z.email().trim().toLowerCase(),
-  password: z.string().min(1),
-})
+/**
+ * Two ways to prove it's you: a password, or a one-time emailed code
+ * (lib/login-code.ts). Exactly one must be present. The code path shares the
+ * same throttling and the same generic failure as the password path.
+ */
+const credentialsSchema = z
+  .object({
+    email: z.email().trim().toLowerCase(),
+    password: z.string().min(1).optional(),
+    code: z.string().trim().min(6).max(7).optional(),
+  })
+  .refine((v) => Boolean(v.password) !== Boolean(v.code), {
+    message: 'Provide a password or a code, not both.',
+  })
 
 // Google is optional — only wire it when both halves of the credential are set,
 // otherwise NextAuth would render a broken provider button.
@@ -73,13 +84,21 @@ const providers: Provider[] = [
     credentials: {
       email: { label: 'Email', type: 'email' },
       password: { label: 'Password', type: 'password' },
+      code: { label: 'Code', type: 'text' },
     },
     authorize: async (raw) => {
       // Returning null => NextAuth surfaces a generic CredentialsSignin error.
       // We never reveal whether the email exists vs. the password was wrong.
-      const parsed = credentialsSchema.safeParse(raw)
+      // Auth.js passes every declared field, so an unused one arrives as ''
+      // or undefined — normalise blanks away before validating.
+      const input = raw as Record<string, unknown>
+      const parsed = credentialsSchema.safeParse({
+        email: input.email,
+        password: typeof input.password === 'string' && input.password ? input.password : undefined,
+        code: typeof input.code === 'string' && input.code ? input.code : undefined,
+      })
       if (!parsed.success) return null
-      const { email, password } = parsed.data
+      const { email, password, code } = parsed.data
 
       // Throttle BEFORE touching the database or hashing, so a flood costs us
       // as little as possible.
@@ -116,10 +135,18 @@ const providers: Provider[] = [
 
       const col = await users()
       const user = await col.findOne({ email })
-      if (!user || !user.password_hash) return await fail()
+      if (!user) return await fail()
 
-      const ok = await verifyPassword(password, user.password_hash)
-      if (!ok) return await fail()
+      if (code) {
+        // One-time emailed code. The code's own attempt counter (5) is the
+        // main guard; the login throttle above still applies on top.
+        const ok = await consumeCode(email, 'login', code)
+        if (!ok) return await fail()
+      } else {
+        if (!user.password_hash || !password) return await fail()
+        const ok = await verifyPassword(password, user.password_hash)
+        if (!ok) return await fail()
+      }
 
       // Clear the account counter so earlier typos don't leave this user one
       // attempt away from a lockout for the rest of the window.

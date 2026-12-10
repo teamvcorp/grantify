@@ -48,8 +48,14 @@ sidebar + email copy). A project of The VA Corp — see the sister-apps list in 
 - Login throttling lives in `authorize()` (not the server action): Mongo fixed-window, failures only, per-IP 20 + per
   email+IP 10 / 15 min, fails OPEN. Register: honeypot `company_website` + HMAC timing token (`lib/form-token.ts`)
   + IP 3/h 10/day + disposable-email block. `/register` MUST stay `force-dynamic`.
-- Public surfaces: `/`, `/login`, `/register`, `/api/auth/*`, `/api/billing/webhook` (Stripe signature),
+- Public surfaces: `/`, `/login`, `/register`, `/reset`, `/api/auth/*`, `/api/billing/webhook` (Stripe signature),
   `/api/cron/funding-stats` (Bearer CRON_SECRET — open if unset).
+- **One-time email codes (2026-12-10, `lib/login-code.ts`)**: `POST /api/auth/code {email, purpose:'login'|'reset'}`
+  emails a 6-digit code (HMAC-SHA256 with AUTH_SECRET at rest; 10-min TTL; 5 attempts; one live code per
+  email+purpose; 5/email/h + 20/IP/h; SAME response for unknown email / throttled). Credentials provider accepts
+  `{email, code}` as an alternative to `{email, password}` (`consumeCode`, atomic attempt count). `POST /api/auth/reset
+  {email, code, password}` sets a new password. UI: /login "Email me a code instead" + "Forgot password?" → /reset.
+  Template `lib/login-code-email.ts`. Indexes: `login_codes` email+purpose, TTL on expires_at.
 
 ## Platform admin vs org admin (added 2026-12-10)
 
@@ -129,7 +135,7 @@ grant-refresh) · `grants` (GET/POST import via `insertGrant`, dedupes grantsgov
 · `cron/welcome-emails` (daily 14:00 UTC; sends `lib/welcome-email.ts`
 once per user, tracked by `users.welcome_email_sent_at`; atomic claim + 15-min TTL so overlapping runs can't double-send;
 **fails closed** without CRON_SECRET; `SUPPORT_EMAIL`/`APP_URL` optional; preview with `npm run email:preview -- out.html`)
-· `auth/[...nextauth]`.
+· `auth/[...nextauth]` · `auth/code` (public: email a one-time code) · `auth/reset` (public: code + new password).
 
 ## Pages & components
 

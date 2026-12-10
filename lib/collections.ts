@@ -8,6 +8,7 @@ import type {
   Grant,
   GrantForm,
   GrantLead,
+  LoginCode,
   KnowledgeBaseEntry,
   Org,
   OrgDocument,
@@ -31,6 +32,11 @@ export async function purposes() {
 
 export async function grants() {
   return (await getDb()).collection<Grant>('grants')
+}
+
+/** One-time email codes for sign-in / password reset. Keyed by email, not org. */
+export async function loginCodes() {
+  return (await getDb()).collection<LoginCode>('login_codes')
 }
 
 /** Saved discovery results (grants + funders) per purpose. ORG-SCOPED. */

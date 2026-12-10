@@ -863,7 +863,7 @@ returns `200 {duplicate:true}` and the client marks it Imported. That was ruled 
 
 ## Status — what's next (still deferred)
 
-1. Token-based self-serve password reset / invite-accept (current reset is admin-set; welcome email
+1. ~~Token-based self-serve password reset~~ DONE 2026-12-10 (emailed code). Still open: invite-accept (welcome email
    is a login link only).
 2. Atlas Vector Search for KB matching at scale (`embedding_text` reserved).
 3. Real Stripe end-to-end verification once keys/prices exist (checkout + webhook).
@@ -1008,3 +1008,22 @@ read the short requirements text — with nothing there it "inferred a standard 
 **Not done / watch.** Discovery timing with 10 candidates is unmeasured in prod (verify runs 3-wide).
 A scanned-image PDF has no text layer — the API 400s and the route says so (422). Purpose delete now
 also deletes its leads. Indexes added and ensured on prod (`npm run indexes`).
+
+## Self-serve password reset + sign in with an emailed code (2026-12-10)
+
+Both run on ONE mechanism — a 6-digit one-time code emailed to the address (`lib/login-code.ts`):
+- `POST /api/auth/code {email, purpose}` → `issueCode`: rate-limited 5/email/hour and 20/IP/hour,
+  replaces any live code for that email+purpose, stores only the HMAC-SHA256 (keyed by AUTH_SECRET),
+  expires in 10 minutes, emails via Resend (`lib/login-code-email.ts`). Unknown email, throttled and
+  success all return the SAME message — no account enumeration, no limit oracle. If the send fails the
+  code is deleted so nothing usable is left behind.
+- `consumeCode` is ATOMIC: one findOneAndUpdate increments `attempts` (max 5) and returns the hash;
+  `timingSafeEqual` compares; a second update flips `consumed_at` so only one request can win.
+- Login: the Credentials provider now takes `{email, code}` OR `{email, password}` (exactly one).
+  Same throttling and same generic failure as before. UI: /login "Email me a code instead".
+- Reset: `POST /api/auth/reset {email, code, password}` consumes a `reset` code then scrypt-hashes the
+  new password. UI: /reset (public, linked from "Forgot password?"). Admin temp-password reset in
+  Settings still works alongside.
+Why a code and not a magic link: a code works when the email opens on a different device from the
+browser (phone mail, desktop app), and it never puts a secret in a URL that lands in logs or history.
+Why 6 digits is enough: the limits (one live code, 10 min, 5 tries) make a guess a 5-in-a-million shot.
