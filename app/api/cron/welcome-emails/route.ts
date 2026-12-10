@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
+import type { ObjectId } from 'mongodb'
 import { orgs, users } from '@/lib/collections'
-import { emailConfigured, sendEmail } from '@/lib/email'
+import { emailConfigError, sendEmail } from '@/lib/email'
 import { renderWelcomeEmail } from '@/lib/welcome-email'
 import { canOpenSupport } from '@/lib/plan'
 import type { Org } from '@/lib/types'
@@ -24,7 +25,14 @@ import type { Org } from '@/lib/types'
  * user is CLAIMED with an atomic findOneAndUpdate before sending, so two runs
  * can never both send to the same address. A claim expires after CLAIM_TTL_MS,
  * so a run that crashed mid-send is retried on the next tick rather than
- * stranding that user forever. On a send failure the claim is released at once.
+ * stranding that user forever.
+ *
+ * FAILURES — a failed send KEEPS its claim (retried on a later run once the
+ * claim is stale), and this run never re-attempts an id it already tried.
+ * Releasing the claim immediately was a bug: the loop re-claimed the same
+ * oldest user and hammered Resend ~200 times in one run. Three consecutive
+ * failures abort the run — that pattern means configuration (bad sender,
+ * revoked key), not a bad address.
  *
  * RATE — Resend's default limit is 2 requests/second, so sends are spaced and
  * capped per run. A larger backlog drains over successive daily runs.
@@ -35,6 +43,7 @@ export const maxDuration = 300
 const BATCH_SIZE = 200
 const SEND_SPACING_MS = 600
 const CLAIM_TTL_MS = 15 * 60 * 1000
+const MAX_CONSECUTIVE_FAILURES = 3
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -47,8 +56,10 @@ export async function GET(req: Request) {
   if (req.headers.get('authorization') !== `Bearer ${secret}`) {
     return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 })
   }
-  if (!emailConfigured()) {
-    return NextResponse.json({ error: 'Email is not configured.' }, { status: 503 })
+  const configError = emailConfigError()
+  if (configError) {
+    console.error('[welcome-emails] refusing to run:', configError)
+    return NextResponse.json({ error: configError }, { status: 503 })
   }
 
   // Support contact: SUPPORT_EMAIL if set, else the bare address inside
@@ -64,12 +75,17 @@ export async function GET(req: Request) {
 
   let sent = 0
   let failed = 0
+  let consecutiveFailures = 0
+  let aborted: string | null = null
   const now = Date.now()
+  const attempted: ObjectId[] = []
 
   for (let i = 0; i < BATCH_SIZE; i++) {
-    // Atomically claim the oldest unsent, unclaimed (or stale-claimed) user.
+    // Atomically claim the oldest unsent, unclaimed (or stale-claimed) user
+    // that this run has not already tried.
     const user = await userCol.findOneAndUpdate(
       {
+        _id: { $nin: attempted },
         $or: [{ welcome_email_sent_at: { $exists: false } }, { welcome_email_sent_at: null }],
         $and: [
           {
@@ -86,6 +102,7 @@ export async function GET(req: Request) {
       { sort: { created_at: 1 }, returnDocument: 'after' }
     )
     if (!user) break
+    attempted.push(user._id!)
 
     const orgKey = user.org_id.toString()
     if (!orgCache.has(orgKey)) {
@@ -109,14 +126,19 @@ export async function GET(req: Request) {
         { $set: { welcome_email_sent_at: new Date() }, $unset: { welcome_email_claimed_at: '' } }
       )
       sent++
+      consecutiveFailures = 0
     } catch (err) {
       failed++
-      // Release the claim so the next run retries. Log the provider error
-      // server-side only; never echo it (it may name our sending domain/config).
-      await userCol
-        .updateOne({ _id: user._id }, { $unset: { welcome_email_claimed_at: '' } })
-        .catch(() => {})
+      consecutiveFailures++
+      // The claim is deliberately LEFT IN PLACE: it goes stale after
+      // CLAIM_TTL_MS and a later run retries. Log server-side only; never echo
+      // the provider error (it may name our sending domain/config).
       console.error('[welcome-emails] send failed for user', user._id?.toString(), err)
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        aborted = `${MAX_CONSECUTIVE_FAILURES} consecutive send failures — check RESEND_FROM / RESEND_API_KEY.`
+        console.error('[welcome-emails] aborting run:', aborted)
+        break
+      }
     }
 
     if (i < BATCH_SIZE - 1) await sleep(SEND_SPACING_MS)
@@ -126,5 +148,5 @@ export async function GET(req: Request) {
     $or: [{ welcome_email_sent_at: { $exists: false } }, { welcome_email_sent_at: null }],
   })
 
-  return NextResponse.json({ sent, failed, remaining })
+  return NextResponse.json({ sent, failed, remaining, ...(aborted ? { aborted } : {}) }, { status: aborted ? 502 : 200 })
 }

@@ -948,3 +948,25 @@ New env (optional): `PLATFORM_ADMIN_EMAILS`, `SUPPORT_EMAIL`, `APP_URL`.
   one quiet, non-pushy line that Basic/Pro include tech support and in-app messaging. The /support
   page and `/api/support` no longer expose the support address to free orgs, and the 403 copy
   matches. The welcome cron now looks up the org plan for this.
+
+## Post-mortem: welcome cron retry loop + sender validation (2026-12-10)
+
+**What happened.** The first production run of `welcome-emails` failed ~200 times on one user with
+Resend `Invalid \`from\` field`. Two causes: (1) `RESEND_FROM` in Vercel was malformed (fixed in
+Vercel by hand — the only accepted shapes are `Name <email@domain>` or `email@domain`, no
+surrounding quotes); (2) the cron released a user's claim immediately on failure, so the next loop
+iteration re-claimed the same oldest user. A config error therefore burned the whole batch on one
+address instead of failing once.
+
+**Fix (in code).**
+- `lib/email.ts`: `emailFromValid()` + `emailConfigError()` validate the sender shape at startup of
+  every email cron; `emailConfigured()` is now derived from it. Crons return 503 with the reason
+  (no values) and the Admin → System panel shows the same reason under Configuration.
+- Both email crons: an id this run already attempted is excluded (`_id: {$nin: attempted}`), and
+  three consecutive send failures abort the run with 502 (`aborted` in the JSON). Welcome keeps the
+  claim on failure (the 15-minute stale-claim TTL retries it on a later run); feedback releases the
+  org claim but can't re-claim it in the same run.
+
+**Lesson.** A "release and retry" loop with no attempted-set is a self-DoS against the provider's
+rate limit whenever the failure is configuration rather than the item. Any future cron that claims
+work atomically must also carry an in-run attempted set and a consecutive-failure circuit breaker.

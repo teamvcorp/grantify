@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { adminAudit } from '@/lib/collections'
 import { logAdminAction, requirePlatformAdmin } from '@/lib/admin'
-import { emailConfigured } from '@/lib/email'
+import { emailConfigError, emailConfigured } from '@/lib/email'
 import { billingConfigured } from '@/lib/stripe'
 import { AdminCronRun } from '@/lib/schemas'
 import { GET as runFundingStats } from '@/app/api/cron/funding-stats/route'
@@ -42,6 +42,8 @@ export async function GET() {
       google_auth: Boolean(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET),
       platform_admin_bootstrap: Boolean(process.env.PLATFORM_ADMIN_EMAILS),
     },
+    // Why email is off, in words (never values) — e.g. a malformed RESEND_FROM.
+    email_error: emailConfigError(),
     audit: audit.map((a) => ({
       id: a._id!.toString(),
       actor_email: a.actor_email,

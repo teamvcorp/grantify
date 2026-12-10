@@ -10,6 +10,7 @@ import { ConfigDot, fmtDateTime } from './admin-shared'
 
 interface SystemData {
   config: Record<string, boolean>
+  email_error: string | null
   audit: {
     id: string
     actor_email: string
@@ -101,6 +102,9 @@ export function SystemPanel() {
                 <ConfigDot key={k} ok={ok} label={CONFIG_LABELS[k] ?? k} />
               ))}
             </ul>
+            {data.email_error ? (
+              <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{data.email_error}</p>
+            ) : null}
             <p className="mt-3 text-xs text-muted-foreground">Only presence is shown. Values never leave the server.</p>
           </CardContent>
         </Card>

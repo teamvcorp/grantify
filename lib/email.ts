@@ -11,8 +11,37 @@ import { Resend } from 'resend'
 
 let client: Resend | undefined
 
+/**
+ * Resend accepts exactly `email@domain` or `Name <email@domain>`. A value
+ * pasted into a dashboard WITH quotes, or missing the angle brackets, fails
+ * every send with "Invalid `from` field" — so validate once, up front, and
+ * report it clearly instead of discovering it one rejected email at a time.
+ */
+const ADDR = String.raw`[^\s<>@"]+@[^\s<>@"]+\.[^\s<>@"]+`
+// Either a bare address, an address in angle brackets, or "Display Name <address>".
+// A display name WITHOUT angle brackets is rejected — Resend rejects it too.
+const FROM_RE = new RegExp(String.raw`^(?:${ADDR}|<${ADDR}>|[^<>"\r\n]+\s<${ADDR}>)$`)
+
+export function emailFromValid(from = process.env.RESEND_FROM ?? ''): boolean {
+  const v = from.trim()
+  if (!v || /^["']|["']$/.test(v)) return false
+  // Either a bare address, or Name <address> with matching brackets.
+  if (v.includes('<') !== v.includes('>')) return false
+  return FROM_RE.test(v)
+}
+
+/** Null when email can send; otherwise a short, non-secret reason. */
+export function emailConfigError(): string | null {
+  if (!process.env.RESEND_API_KEY) return 'RESEND_API_KEY is not set.'
+  if (!process.env.RESEND_FROM) return 'RESEND_FROM is not set.'
+  if (!emailFromValid()) {
+    return 'RESEND_FROM must look like "Name <email@domain>" or "email@domain", with no surrounding quotes.'
+  }
+  return null
+}
+
 export function emailConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM)
+  return emailConfigError() === null
 }
 
 function getResend(): Resend {
