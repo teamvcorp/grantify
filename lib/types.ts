@@ -192,6 +192,89 @@ export interface User {
   avatar_url: string | null
   created_at: Date
   last_login: Date | null
+  /**
+   * Set once the rollout welcome email has been delivered (see
+   * /api/cron/welcome-emails). Missing/null = not yet sent. Users created
+   * before this field existed read as null, so the cron picks them up too.
+   */
+  welcome_email_sent_at?: Date | null
+  /**
+   * Short-lived claim so two overlapping cron runs can't both send to the
+   * same user. Cleared on failure; ignored once it is older than the claim TTL.
+   */
+  welcome_email_claimed_at?: Date | null
+  /**
+   * PLATFORM operator flag — deliberately separate from `role`.
+   * `role` is what a person may do INSIDE their own org (admin/member/viewer).
+   * `platform_admin` is whether they may operate Grantify itself (/admin).
+   * Never settable from any customer-facing form or API: only
+   * `scripts/grant-platform-admin.ts` and the admin Users page write it.
+   */
+  platform_admin?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Support messaging (customer ↔ platform operators)
+// ---------------------------------------------------------------------------
+
+export type SupportKind = 'help' | 'recommendation'
+export type SupportStatus = 'open' | 'answered' | 'closed'
+export type SupportAuthor = 'user' | 'admin'
+
+/** One conversation. Org-scoped: customers only ever see their own org's threads. */
+export interface SupportThread {
+  _id?: ObjectId
+  org_id: ObjectId
+  /** User who opened it (teammates in the same org can read and reply). */
+  user_id: ObjectId
+  kind: SupportKind
+  subject: string
+  status: SupportStatus
+  /** Count of messages, kept in sync for list views. */
+  message_count: number
+  created_at: Date
+  updated_at: Date
+  /** Last message time, for inbox ordering. */
+  last_message_at: Date
+  /** Who sent the last message — drives "needs reply" in the admin inbox. */
+  last_author: SupportAuthor
+}
+
+export interface SupportMessage {
+  _id?: ObjectId
+  thread_id: ObjectId
+  /** Denormalized so a message can never be read outside its org. */
+  org_id: ObjectId
+  author: SupportAuthor
+  author_id: ObjectId
+  author_name: string
+  body: string
+  created_at: Date
+}
+
+// ---------------------------------------------------------------------------
+// Platform admin audit log — every admin mutation lands here.
+// ---------------------------------------------------------------------------
+
+export type AdminAuditAction =
+  | 'org.plan_set'
+  | 'org.credits_adjust'
+  | 'user.platform_admin_set'
+  | 'user.role_set'
+  | 'support.reply'
+  | 'support.status_set'
+  | 'cron.run'
+
+export interface AdminAudit {
+  _id?: ObjectId
+  actor_id: ObjectId
+  actor_email: string
+  action: AdminAuditAction
+  /** Collection + id of the thing changed, when there is one. */
+  target?: { collection: string; id: string }
+  /** Small, human-readable detail (old → new). Never secrets. */
+  detail: string
+  created_at: Date
 }
 
 export interface Activity {

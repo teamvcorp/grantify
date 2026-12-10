@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/funding-stats",
       "schedule": "0 6 1 * *"
+    },
+    {
+      "path": "/api/cron/welcome-emails",
+      "schedule": "0 14 * * *"
     }
   ]
 }

@@ -44,6 +44,11 @@ async function ensureIndexes() {
   await db.collection('knowledge_base').createIndex({ org_id: 1 })
   await db.collection('documents').createIndex({ org_id: 1, grant_id: 1 })
   await db.collection('activities').createIndex({ org_id: 1, grant_id: 1 })
+  // Support messaging + platform admin audit log.
+  await db.collection('support_threads').createIndex({ org_id: 1, last_message_at: -1 })
+  await db.collection('support_threads').createIndex({ status: 1, last_message_at: -1 })
+  await db.collection('support_messages').createIndex({ thread_id: 1, created_at: 1 })
+  await db.collection('admin_audit').createIndex({ created_at: -1 })
   console.log('✓ indexes ensured')
 }
 

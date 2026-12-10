@@ -10,6 +10,8 @@ import {
   BookOpen,
   FolderArchive,
   Settings,
+  LifeBuoy,
+  ShieldCheck,
   LogOut,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -21,9 +23,14 @@ const NAV = [
   { href: '/knowledge-base', label: 'Knowledge base', icon: BookOpen },
   { href: '/documents', label: 'Documents', icon: FolderArchive },
   { href: '/settings', label: 'Settings', icon: Settings },
+  { href: '/support', label: 'Support', icon: LifeBuoy },
 ] as const
 
-export function Sidebar() {
+/**
+ * `platformAdmin` only toggles the Admin link. The /admin pages and /api/admin
+ * routes check the flag server-side; hiding the link is a courtesy, not a gate.
+ */
+export function Sidebar({ platformAdmin = false }: { platformAdmin?: boolean }) {
   const pathname = usePathname()
 
   return (
@@ -53,6 +60,20 @@ export function Sidebar() {
             </Link>
           )
         })}
+        {platformAdmin && (
+          <Link
+            href="/admin"
+            className={cn(
+              'mt-4 flex items-center gap-3 rounded-md border border-dashed px-3 py-2 text-sm font-medium transition-colors',
+              pathname === '/admin' || pathname.startsWith('/admin/')
+                ? 'bg-primary text-primary-foreground'
+                : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+            )}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Admin
+          </Link>
+        )}
       </nav>
       <div className="space-y-2 border-t p-3">
         <button

@@ -169,3 +169,57 @@ export const FormPatch = z.object({
   narrative_draft: z.string().max(100000).optional(),
   loi_draft: z.string().max(50000).optional(),
 })
+
+// ---------------------------------------------------------------------------
+// Support messaging
+// ---------------------------------------------------------------------------
+
+export const SUPPORT_KINDS = ['help', 'recommendation'] as const
+export const SUPPORT_STATUSES = ['open', 'answered', 'closed'] as const
+
+/** Open a new support thread (customer side). */
+export const SupportThreadInput = z.object({
+  kind: z.enum(SUPPORT_KINDS),
+  subject: z.string().trim().min(3, 'Add a short subject').max(160),
+  body: z.string().trim().min(10, 'Tell us a little more').max(5000),
+})
+export type SupportThreadInput = z.infer<typeof SupportThreadInput>
+
+/** Reply on an existing thread (either side). */
+export const SupportReplyInput = z.object({
+  body: z.string().trim().min(1).max(5000),
+})
+
+// ---------------------------------------------------------------------------
+// Platform admin inputs — only reachable behind requirePlatformAdmin().
+// ---------------------------------------------------------------------------
+
+export const AdminOrgPatch = z
+  .object({
+    plan: z.enum(['free', 'basic', 'pro']).optional(),
+    /** Signed cents to add (negative to deduct). Bounded so a typo can't mint $1M. */
+    credits_delta_cents: z.number().int().min(-100000).max(100000).optional(),
+    /** Required note for the audit log. */
+    reason: z.string().trim().min(3).max(300),
+  })
+  .refine((d) => d.plan !== undefined || d.credits_delta_cents !== undefined, {
+    message: 'Nothing to change.',
+  })
+
+export const AdminUserPatch = z
+  .object({
+    platform_admin: z.boolean().optional(),
+    role: z.enum(USER_ROLES).optional(),
+  })
+  .refine((d) => d.platform_admin !== undefined || d.role !== undefined, {
+    message: 'Nothing to change.',
+  })
+
+export const AdminSupportPatch = z.object({
+  status: z.enum(SUPPORT_STATUSES),
+})
+
+export const ADMIN_CRON_JOBS = ['funding-stats', 'welcome-emails'] as const
+export const AdminCronRun = z.object({
+  job: z.enum(ADMIN_CRON_JOBS),
+})

@@ -31,6 +31,17 @@ const LOGIN_FAILS_PER_ACCOUNT = 10
 /** How often a live session is re-checked against the users collection. */
 const REVALIDATE_MS = 60 * 1000
 
+/** Emails listed in PLATFORM_ADMIN_EMAILS (comma-separated) — see bootstrap note in authorize(). */
+function isBootstrapPlatformAdmin(email: string): boolean {
+  const raw = process.env.PLATFORM_ADMIN_EMAILS
+  if (!raw) return false
+  return raw
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(email)
+}
+
 /**
  * NextAuth v5 (Auth.js) configuration — the single source of auth truth.
  *
@@ -119,12 +130,31 @@ const providers: Provider[] = [
         .updateOne({ _id: user._id }, { $set: { last_login: new Date() } })
         .catch(() => {})
 
+      // PLATFORM ADMIN BOOTSTRAP. The flag normally comes only from the DB
+      // (scripts/grant-platform-admin.ts or the admin Users page). To create
+      // the FIRST platform admin without database access, the deployment may
+      // list emails in PLATFORM_ADMIN_EMAILS; a listed account is promoted
+      // once, here, after its password has been verified. This only ever
+      // GRANTS (never revokes), so removing an email from the env later does
+      // not demote anyone — use the script or the admin page for that.
+      let platformAdmin = user.platform_admin === true
+      if (!platformAdmin && isBootstrapPlatformAdmin(email)) {
+        await col
+          .updateOne({ _id: user._id }, { $set: { platform_admin: true } })
+          .then(() => {
+            platformAdmin = true
+            console.warn(`[auth] bootstrapped platform admin: ${email}`)
+          })
+          .catch((err) => console.error('[auth] platform admin bootstrap failed:', err))
+      }
+
       return {
         id: user._id!.toString(),
         email: user.email,
         name: user.name,
         org_id: user.org_id.toString(),
         role: user.role,
+        platform_admin: platformAdmin,
       }
     },
   }),
@@ -142,6 +172,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = user.id
         token.org_id = (user as { org_id?: string }).org_id
         token.role = (user as { role?: string }).role
+        // Platform operator flag — distinct from org `role`. Re-read below on
+        // the same cadence so a revoke lands within REVALIDATE_MS.
+        token.platform_admin = (user as { platform_admin?: boolean }).platform_admin === true
         token.checked_at = Date.now()
         return token
       }
@@ -160,12 +193,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           try {
             const current = await (await users()).findOne(
               { _id: new ObjectId(userId) },
-              { projection: { org_id: 1, role: 1 } }
+              { projection: { org_id: 1, role: 1, platform_admin: 1 } }
             )
             // Returning null ends the session (Auth.js clears the cookie).
             if (!current) return null
             token.org_id = current.org_id.toString()
             token.role = current.role
+            token.platform_admin = current.platform_admin === true
             token.checked_at = Date.now()
           } catch (err) {
             // Fail OPEN on a database blip, matching lib/rate-limit.ts: logging
@@ -183,6 +217,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.id = token.id as string
         session.user.org_id = token.org_id as string
         session.user.role = token.role as string
+        session.user.platform_admin = token.platform_admin === true
       }
       return session
     },

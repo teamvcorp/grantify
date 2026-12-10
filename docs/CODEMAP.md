@@ -21,7 +21,9 @@ sidebar + email copy). A project of The VA Corp — see the sister-apps list in 
 - `.env.local` holds live secrets — never print values. Keys: MONGODB_URI, ANTHROPIC_API_KEY (+ optional
   ANTHROPIC_MODEL / ANTHROPIC_MODEL_<TASK>), AUTH_SECRET, AUTH_GOOGLE_*, BLOB_*, SEED_*, STRIPE_SECRET_KEY,
   STRIPE_WEBHOOK_SECRET, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY, RESEND_API_KEY, RESEND_FROM (fyht4.com domain),
-  BASIC_GRANTS_PLAN, PRO_GRANTS_PLAN, TOKEN_REUP_PLAN, CRON_SECRET. `.env.example` was removed (NOTES.md still mentions it).
+  BASIC_GRANTS_PLAN, PRO_GRANTS_PLAN, TOKEN_REUP_PLAN, CRON_SECRET, optional SUPPORT_EMAIL (welcome email contact; falls back
+  to the RESEND_FROM address) and APP_URL (links in cron-sent mail; default https://www.getgrantify.com). `.env.example` was
+  removed (NOTES.md still mentions it).
 
 ## Where the notes are
 
@@ -49,6 +51,32 @@ sidebar + email copy). A project of The VA Corp — see the sister-apps list in 
 - Public surfaces: `/`, `/login`, `/register`, `/api/auth/*`, `/api/billing/webhook` (Stripe signature),
   `/api/cron/funding-stats` (Bearer CRON_SECRET — open if unset).
 
+## Platform admin vs org admin (added 2026-12-10)
+
+Two SEPARATE fields on `users`, never conflated:
+- `role` (`admin|member|viewer`) = what you may do inside YOUR org. Unchanged; all existing `role === 'admin'` checks still apply.
+- `platform_admin: boolean` = you operate Grantify itself. Not settable from any customer form/API. Set only by
+  `npm run admin:grant -- <email> [--revoke]`, the admin Users page (`/api/admin/users/[id]`, can't revoke self), or the
+  one-time `PLATFORM_ADMIN_EMAILS` bootstrap in `authorize()` (grants only, never revokes). Carried on the JWT and
+  re-read every 60s with `role`.
+- Gates: `lib/admin.ts` `requirePlatformAdmin()` on every `/api/admin/*` route (401 unauthenticated / 403 otherwise);
+  `app/(app)/admin/layout.tsx` redirects non-admins server-side; the sidebar link is cosmetic. `/admin` and `/support`
+  are in `proxy.ts` PROTECTED and `robots.ts` disallow.
+- **Tenancy exception:** code behind `requirePlatformAdmin()` is the ONLY code allowed to query without `org_id`.
+  Every admin mutation writes `admin_audit` via `logAdminAction`.
+- Pages: `/admin` overview · `/admin/orgs` (+ `[id]`: plan override, credit ± with required reason, member roles)
+  · `/admin/users` (platform-admin grant/revoke) · `/admin/support` inbox · `/admin/system` (config presence, Run-now for
+  crons by calling the route handlers directly with the Bearer secret, audit log).
+
+## Support messaging (added 2026-12-10)
+
+`support_threads` + `support_messages` (both org-scoped; messages denormalize `org_id`). Customer side `/support`
+(`components/support/support-center.tsx`) → `/api/support` (GET list + `can_open`, POST new; paid plans only via
+`lib/plan.ts` `SUPPORT_PLANS`/`canOpenSupport`; 20 new/day/org) and `/api/support/[id]` (GET, POST reply; 60/h/org).
+Threads are loaded with `{_id, org_id}` so foreign ids 404. Admin side `/api/admin/support` (+`[id]` GET/POST reply/PATCH
+status). `lib/support.ts`: `appendMessage` (user reply → open, admin reply → answered), `notifyNewCustomerMessage`
+(→ SUPPORT_EMAIL), `notifyCustomerOfReply`, all escaped + best-effort. Bodies render as text only.
+
 ## lib/ reuse map — check here before writing a helper
 
 | Module | What to reuse |
@@ -67,6 +95,7 @@ sidebar + email copy). A project of The VA Corp — see the sister-apps list in 
 | `html.ts` (client-safe) | **`escapeHtml`** (attribute-safe — use for ANY string-built HTML: print window, emails), **`isSafeImageDataUri`** + `LOGO_MIME_TYPES` (raster only, no SVG). |
 | `form-store.ts` | **`updateFieldAnswers(grantId, orgId, updates, {preserveTeamAnswers})`** — atomic per-field writes via arrayFilters. Never `$set` the whole `fields` array (it clobbers concurrent edits). |
 | `email.ts` | `emailConfigured`, `sendEmail({to,subject,html,replyTo,attachments})` (throws on Resend error). |
+| `welcome-email.ts` | `renderWelcomeEmail({name,orgName,appUrl,supportEmail})` → `{subject,html,text}`, pure; `WHATS_NEW` list to edit per release. |
 | `stripe.ts` / `plan.ts` | `getStripe`, `billingConfigured`, `priceIdFor`, `planFromPriceId`, `tokenReupPriceId`; `PLANS`, `memberLimit` (free 2 / basic 10 / pro ∞). |
 | `rate-limit.ts` | `checkRateLimit`, `peekRateLimit`, `resetRateLimit`, `getClientIp`, `isDisposableEmail`. |
 | `password.ts` | scrypt `hashPassword`/`verifyPassword` (self-describing hash). |
@@ -87,7 +116,10 @@ Data: `grants` (GET/POST import, dedupes grantsgov_id) · `grants/[id]` (GET/PAT
 · `grants/[id]/{form,budget,activity,email,promote-kb}` · `grants/search` (Grants.gov, purpose-derived, relaxation ladder,
 `low_confidence`) · `purposes`, `purposes/[id]` (DELETE 409 if grants linked) · `kb`, `kb/[id]` · `documents` (multipart,
 25 MB, blob path `<orgId>/<uuid>-<name>`), `documents/[id]` (GET streams private blob, DELETE) · `org` · `team`, `team/[id]`
-· `billing/{checkout,credits,portal,webhook}` · `cron/funding-stats` · `auth/[...nextauth]`.
+· `billing/{checkout,credits,portal,webhook}` · `cron/funding-stats` · `cron/welcome-emails` (daily 14:00 UTC; sends `lib/welcome-email.ts`
+once per user, tracked by `users.welcome_email_sent_at`; atomic claim + 15-min TTL so overlapping runs can't double-send;
+**fails closed** without CRON_SECRET; `SUPPORT_EMAIL`/`APP_URL` optional; preview with `npm run email:preview -- out.html`)
+· `auth/[...nextauth]`.
 
 ## Pages & components
 

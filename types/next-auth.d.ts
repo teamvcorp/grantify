@@ -12,6 +12,8 @@ declare module 'next-auth' {
       id: string
       org_id: string
       role: string
+      /** Platform operator (see User.platform_admin). Separate from `role`. */
+      platform_admin: boolean
     } & DefaultSession['user']
   }
 }
@@ -21,6 +23,7 @@ declare module 'next-auth/jwt' {
     id?: string
     org_id?: string
     role?: string
+    platform_admin?: boolean
     /** Epoch ms of the last DB re-check of this session (lib/auth.ts). */
     checked_at?: number
   }

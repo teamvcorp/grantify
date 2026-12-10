@@ -1,7 +1,10 @@
 import { getDb } from './mongodb'
 import type {
   Activity,
+  AdminAudit,
   Budget,
+  SupportMessage,
+  SupportThread,
   Grant,
   GrantForm,
   KnowledgeBaseEntry,
@@ -55,4 +58,20 @@ export async function activities() {
 
 export async function budgets() {
   return (await getDb()).collection<Budget>('budgets')
+}
+
+export async function supportThreads() {
+  return (await getDb()).collection<SupportThread>('support_threads')
+}
+
+export async function supportMessages() {
+  return (await getDb()).collection<SupportMessage>('support_messages')
+}
+
+/**
+ * Platform-admin audit log. NOT org-scoped — it is only ever read or written
+ * by code behind `requirePlatformAdmin()` (lib/admin.ts).
+ */
+export async function adminAudit() {
+  return (await getDb()).collection<AdminAudit>('admin_audit')
 }

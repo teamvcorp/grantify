@@ -17,6 +17,10 @@ const PROTECTED = [
   '/knowledge-base',
   '/documents',
   '/settings',
+  '/support',
+  // /admin additionally requires the platform_admin flag — enforced by the
+  // server-side check in app/(app)/admin/layout.tsx and lib/admin.ts, not here.
+  '/admin',
 ]
 
 export default auth((req) => {

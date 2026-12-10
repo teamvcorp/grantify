@@ -877,3 +877,60 @@ The spec describes KB matching two ways: "string similarity on question text" AN
 `embedding_text` field implying vector search. Decide before building `/api/ai/match-kb`:
 start with Claude-judged semantic match over KB entries (simple, no vector infra), or add
 Atlas Vector Search later if recall needs it. `embedding_text` is retained for the latter.
+
+## Rollout welcome email cron (2026-12-10)
+
+**Ask:** thank every user for supporting the rollout, give them the tech-support contact, and list
+what shipped — as a cron worker, not a signup hook (users who registered before this existed must
+get it too, and registration never sent a welcome; only team-add did).
+
+- `lib/welcome-email.ts` — pure `renderWelcomeEmail()` (subject/html/text). Copy lives in one place;
+  `WHATS_NEW` is the per-release feature list. Every dynamic value is `escapeHtml`'d (name/org are
+  user-typed; the email goes out under our domain). `APP_URL` is validated to http(s) so a bad env
+  can't mint a `javascript:` link.
+- `GET /api/cron/welcome-emails` — daily at 14:00 UTC (`vercel.json`), 200 sends/run spaced 600 ms (Resend’s
+  default limit is 2 req/s), so a backlog drains across ticks. **Exactly-once:** each user is
+  claimed via atomic `findOneAndUpdate` (`welcome_email_claimed_at`), sent, then stamped
+  `welcome_email_sent_at`. A claim older than 15 min is treated as stale (crashed run) and retried;
+  a send failure releases the claim immediately. Two overlapping runs cannot double-send.
+- **Fails closed** without `CRON_SECRET` (503) — unlike funding-stats (F11), because the downside
+  here is a stranger triggering outbound mail. Nothing from the request is used as input.
+- Support contact: `SUPPORT_EMAIL` env, else the address inside `RESEND_FROM`; also set as Reply-To.
+- Preview without DB/keys: `npm run email:preview -- <out.html> [name] [org]` prints the text and
+  writes the HTML. Not sent live yet — `.env.local` was absent in the working checkout when built.
+
+## Platform admin + support messaging (2026-12-10)
+
+**Ask:** an operator console for the platform itself, plus a simple in-app messaging channel so paying
+customers can send help or recommendation requests.
+
+### Platform admin is a FLAG, not a fourth role
+`role` is checked as `role === 'admin'` in ~12 places and is assignable by customer org admins in
+Settings. A `superadmin` role value would silently fail every one of those checks and could be handed
+to a teammate by a customer. So `users.platform_admin: boolean` is a separate field: absent on every
+existing user (reads false), never in any customer-facing schema, settable only by the script, the
+admin Users page, or the `PLATFORM_ADMIN_EMAILS` bootstrap (grant-only, runs in `authorize()` after
+the password verifies, so the first operator needs no DB access). It rides on the JWT and is re-read
+with `role` every 60s, so a revoke lands within a minute.
+
+Gating is layered: `proxy.ts` (signed in), `app/(app)/admin/layout.tsx` (server redirect unless
+flag), `requirePlatformAdmin()` on every `/api/admin/*` handler (403 with a generic "Not found." so
+the area's existence is not confirmed). The sidebar link is cosmetic. Admin code is the ONLY code
+allowed to query without `org_id`; each file says so in its header. Every mutation is audited in
+`admin_audit` with actor, action, target and a human detail line; plan/credit changes require a
+typed reason. You cannot revoke your own platform_admin from the UI (last-operator lockout guard).
+
+"Run now" for crons imports the cron route handlers and calls them with the Bearer `CRON_SECRET`
+header, so the cron's own auth still runs and there is no self-HTTP through deployment protection.
+
+### Support messaging
+Org-scoped `support_threads`/`support_messages`; messages denormalize `org_id` so they can never be
+read across orgs. Customer routes load threads with `{_id, org_id}` → a guessed id 404s identically.
+New threads are limited to paid plans (`SUPPORT_PLANS` in lib/plan.ts, one constant to open it up)
+and 20/day/org; replies 60/h/org (reuses `lib/rate-limit.ts`, fails open). A user reply re-opens,
+an admin reply marks `answered`, admins can close. Email both ways is best-effort and fully escaped:
+new/reply → `SUPPORT_EMAIL` (Reply-To = customer), admin reply → opener (Reply-To = support).
+Bodies are rendered as text with `whitespace-pre-wrap`; no HTML is ever interpreted.
+
+Indexes added to `scripts/seed.ts` (run `npm run seed` once against prod to create them).
+New env (optional): `PLATFORM_ADMIN_EMAILS`, `SUPPORT_EMAIL`, `APP_URL`.

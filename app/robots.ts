@@ -20,6 +20,8 @@ export default function robots(): MetadataRoute.Robots {
         '/knowledge-base',
         '/documents',
         '/settings',
+        '/support',
+        '/admin',
       ],
     },
     sitemap: `${SITE_URL}/sitemap.xml`,
