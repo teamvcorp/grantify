@@ -58,10 +58,61 @@ export function KbManager() {
   const [form, setForm] = useState<FormState>(EMPTY)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  // 'all' | 'org' (org-wide only) | a purpose id. Drives both the grouped
+  // list and the default project for a new entry.
+  const [filter, setFilter] = useState<string>('all')
 
   // id → name for showing which project an entry belongs to.
   const purposeName = (id: string | null) =>
     id ? (purposes.find((p) => p.id === id)?.name ?? 'Project') : null
+
+  // ORGANISED BY PROJECT. Org-wide facts (EIN, history, leadership) come
+  // first because every grant can use them; then one section per project.
+  // This mirrors how the AI form filler reads the KB: for a grant it prefers
+  // entries from the grant's own project, uses org-wide entries freely, and
+  // uses other projects' entries only for organisation-level facts.
+  const groups = (() => {
+    if (!items) return []
+    const byPurpose = new Map<string, Entry[]>()
+    for (const e of items) {
+      const key = e.purpose_id ?? ''
+      if (!byPurpose.has(key)) byPurpose.set(key, [])
+      byPurpose.get(key)!.push(e)
+    }
+    const out: { key: string; title: string; hint: string; entries: Entry[] }[] = []
+    if (filter === 'all' || filter === 'org') {
+      out.push({
+        key: 'org',
+        title: 'Organization-wide',
+        hint: 'Facts about the organization itself. Used for every grant.',
+        entries: byPurpose.get('') ?? [],
+      })
+    }
+    for (const p of purposes) {
+      if (filter !== 'all' && filter !== p.id) continue
+      out.push({
+        key: p.id,
+        title: p.name,
+        hint: 'Used first when filling grants under this project.',
+        entries: byPurpose.get(p.id) ?? [],
+      })
+    }
+    // Entries tied to a project that no longer exists: keep them visible so
+    // nothing silently disappears; the user can re-file them.
+    if (filter === 'all') {
+      const known = new Set(['', ...purposes.map((p) => p.id)])
+      const orphans = items.filter((e) => !known.has(e.purpose_id ?? ''))
+      if (orphans.length > 0) {
+        out.push({
+          key: 'orphan',
+          title: 'Deleted project',
+          hint: 'The project these belonged to was removed. Edit each one to re-file it.',
+          entries: orphans,
+        })
+      }
+    }
+    return out
+  })()
 
   async function load() {
     try {
@@ -82,9 +133,10 @@ export function KbManager() {
     })()
   }, [])
 
-  function openCreate() {
+  function openCreate(purposeId = '') {
     setEditingId(null)
-    setForm(EMPTY)
+    // A new entry lands in the project currently being viewed.
+    setForm({ ...EMPTY, purposeId })
     setFormError(null)
     setOpen(true)
   }
@@ -140,14 +192,34 @@ export function KbManager() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Knowledge base</h1>
           <p className="text-sm text-muted-foreground">
-            Reusable answers about your organization. The AI form layer draws on these to
-            auto-fill grant applications.
+            Reusable answers, organized by project. When the AI fills a grant it uses the
+            grant&apos;s own project first, then organization-wide facts.
           </p>
         </div>
-        <Button onClick={openCreate}>
+        <Button onClick={() => openCreate(filter === 'all' || filter === 'org' ? '' : filter)}>
           <Plus className="h-4 w-4" />
           New entry
         </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="kb-filter" className="text-xs font-medium text-muted-foreground">
+          Show
+        </label>
+        <Select
+          id="kb-filter"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="max-w-xs"
+        >
+          <option value="all">All projects</option>
+          <option value="org">Organization-wide only</option>
+          {purposes.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
       </div>
 
       {listError && <p className="text-sm text-destructive">{listError}</p>}
@@ -161,44 +233,76 @@ export function KbManager() {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {items.map((e) => (
-            <Card key={e.id}>
-              <CardContent className="space-y-1 py-4">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="font-medium">{e.question}</p>
-                  <div className="flex shrink-0 gap-1">
-                    <Button variant="ghost" size="icon-sm" onClick={() => openEdit(e)}>
-                      <Pencil className="h-3.5 w-3.5" />
-                      <span className="sr-only">Edit</span>
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" onClick={() => remove(e)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span className="sr-only">Delete</span>
-                    </Button>
-                  </div>
-                </div>
-                <p className="text-sm text-muted-foreground">{e.answer}</p>
-                <div className="flex flex-wrap items-center gap-1 pt-1">
-                  <Badge color="emerald" className="capitalize">
-                    {e.category}
-                  </Badge>
-                  {purposeName(e.purpose_id) && (
-                    <Badge color="violet">{purposeName(e.purpose_id)}</Badge>
-                  )}
-                  {e.tags.map((t) => (
-                    <Badge key={t} color="zinc">
-                      {t}
-                    </Badge>
-                  ))}
-                  {e.times_used > 0 && (
-                    <span className="text-xs text-muted-foreground">
-                      used {e.times_used}×
+        <div className="space-y-8">
+          {groups.map((g) => (
+            <section key={g.key} className="space-y-3">
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold">
+                    {g.title}{' '}
+                    <span className="text-sm font-normal text-muted-foreground">
+                      ({g.entries.length})
                     </span>
-                  )}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">{g.hint}</p>
                 </div>
-              </CardContent>
-            </Card>
+                {g.key !== 'orphan' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => openCreate(g.key === 'org' ? '' : g.key)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add here
+                  </Button>
+                )}
+              </div>
+              {g.entries.length === 0 ? (
+                <p className="rounded-md border border-dashed px-4 py-3 text-sm text-muted-foreground">
+                  Nothing filed under this project yet. Answers the AI learns from a submitted
+                  grant land here automatically.
+                </p>
+              ) : (
+                g.entries.map((e) => (
+                  <Card key={e.id}>
+                    <CardContent className="space-y-1 py-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-medium">{e.question}</p>
+                        <div className="flex shrink-0 gap-1">
+                          <Button variant="ghost" size="icon-sm" onClick={() => openEdit(e)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span className="sr-only">Edit</span>
+                          </Button>
+                          <Button variant="ghost" size="icon-sm" onClick={() => remove(e)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span className="sr-only">Delete</span>
+                          </Button>
+                        </div>
+                      </div>
+                      <p className="text-sm text-muted-foreground">{e.answer}</p>
+                      <div className="flex flex-wrap items-center gap-1 pt-1">
+                        <Badge color="emerald" className="capitalize">
+                          {e.category}
+                        </Badge>
+                        {g.key === 'orphan' && purposeName(e.purpose_id) && (
+                          <Badge color="violet">{purposeName(e.purpose_id)}</Badge>
+                        )}
+                        {e.tags.map((t) => (
+                          <Badge key={t} color="zinc">
+                            {t}
+                          </Badge>
+                        ))}
+                        {e.times_used > 0 && (
+                          <span className="text-xs text-muted-foreground">
+                            used {e.times_used}×
+                          </span>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))
+              )}
+            </section>
           ))}
         </div>
       )}

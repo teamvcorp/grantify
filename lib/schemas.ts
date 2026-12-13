@@ -80,6 +80,10 @@ export const GrantPatch = z
     deadline_loi: z.string().nullable(),
     deadline_full: z.string().nullable(),
     deadline_report: z.string().nullable(),
+    // Move the grant to another Purpose/project. Ownership is checked in the
+    // route (lib/purposes.ts) — the AI form filler reads this to pick the
+    // right knowledge-base entries, so it must never point at a foreign id.
+    purpose_id: z.string().trim().min(1).max(64),
   })
   .partial()
 

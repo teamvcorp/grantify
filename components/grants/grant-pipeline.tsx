@@ -12,6 +12,7 @@ import { funderColor } from '@/lib/ui'
 
 interface Grant {
   id: string
+  purpose_id: string
   name: string
   funder: string
   funder_type: string
@@ -51,14 +52,21 @@ function formatAmount(min: number, max: number): string {
 
 export function GrantPipeline({ version }: { version: number }) {
   const [grants, setGrants] = useState<Grant[] | null>(null)
+  // id → name, so each card can say which project (and so which slice of the
+  // knowledge base) the grant belongs to.
+  const [purposeNames, setPurposeNames] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/grants')
+      const [res, pres] = await Promise.all([fetch('/api/grants'), fetch('/api/purposes')])
       if (!res.ok) throw new Error('Could not load pipeline.')
       const data = await res.json()
       setGrants(data.grants)
+      if (pres.ok) {
+        const list: { id: string; name: string }[] = (await pres.json()).purposes ?? []
+        setPurposeNames(Object.fromEntries(list.map((p) => [p.id, p.name])))
+      }
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load pipeline.')
@@ -137,6 +145,11 @@ export function GrantPipeline({ version }: { version: number }) {
                       <Badge color={funderColor(g.funder_type)} className="capitalize">
                         {g.funder_type}
                       </Badge>
+                      {purposeNames[g.purpose_id] && (
+                        <Badge color="violet" title="Project">
+                          {purposeNames[g.purpose_id]}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {g.funder || 'Unknown funder'} · {formatAmount(g.amount_min, g.amount_max)} ·

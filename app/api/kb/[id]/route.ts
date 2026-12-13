@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb'
 import { auth } from '@/lib/auth'
 import { knowledgeBase } from '@/lib/collections'
 import { KbInput } from '@/lib/schemas'
+import { resolveOwnedPurposeId, UNKNOWN_PURPOSE_MESSAGE } from '@/lib/purposes'
 
 /** /api/kb/[id] — update (PATCH) and delete (DELETE) one KB entry, org-scoped. */
 export const runtime = 'nodejs'
@@ -11,8 +12,10 @@ async function orgFilter(id: string) {
   const session = await auth()
   if (!session?.user?.org_id) return { error: 'Not authenticated.', status: 401 as const }
   if (!ObjectId.isValid(id)) return { error: 'Invalid id.', status: 400 as const }
+  const orgId = new ObjectId(session.user.org_id)
   return {
-    filter: { _id: new ObjectId(id), org_id: new ObjectId(session.user.org_id) },
+    orgId,
+    filter: { _id: new ObjectId(id), org_id: orgId },
   }
 }
 
@@ -40,12 +43,14 @@ export async function PATCH(
   }
 
   const set: Record<string, unknown> = { ...parsed.data, updated_at: new Date() }
-  // Normalize the optional Purpose tie from string → ObjectId | null.
+  // Normalize the optional Purpose tie from string → ObjectId | null, and
+  // make sure it is one of THIS org's purposes (lib/purposes.ts).
   if (parsed.data.purpose_id !== undefined) {
-    set.purpose_id =
-      parsed.data.purpose_id && ObjectId.isValid(parsed.data.purpose_id)
-        ? new ObjectId(parsed.data.purpose_id)
-        : null
+    const owned = await resolveOwnedPurposeId(scope.orgId, parsed.data.purpose_id)
+    if (!owned.ok) {
+      return NextResponse.json({ error: UNKNOWN_PURPOSE_MESSAGE }, { status: 400 })
+    }
+    set.purpose_id = owned.id
   }
   // Keep embedding_text in sync when the text changes.
   if (parsed.data.question !== undefined || parsed.data.answer !== undefined) {

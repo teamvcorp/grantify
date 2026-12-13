@@ -1027,3 +1027,38 @@ Both run on ONE mechanism — a 6-digit one-time code emailed to the address (`l
 Why a code and not a magic link: a code works when the email opens on a different device from the
 browser (phone mail, desktop app), and it never puts a secret in a URL that lands in logs or history.
 Why 6 digits is enough: the limits (one live code, 10 min, 5 tries) make a guess a 5-in-a-million shot.
+
+## Knowledge base organized by project; Project field on every grant (2026-12-13)
+
+Ask: "the knowledge base needs to be organized by purpose, then when working on
+a grant there should be a purpose field so the AI, when filling in data using
+match knowledge base, uses the correct information."
+
+What already existed (2026-11-01): KB entries carry `purpose_id` (null = org-wide),
+grants carry `purpose_id`, `getScopedKb` labels entries THIS PROJECT / ORG-WIDE /
+OTHER PROJECT, match-kb prefers the project slice, narrative/LOI/polish drop other
+projects' non-mission entries, and promote-to-KB files learned answers under the
+grant's project. The data path was right; the UI did not show it.
+
+What changed:
+- `components/kb/kb-manager.tsx` — entries are grouped Organization-wide first,
+  then one section per project (count + hint), then "Deleted project" for orphans.
+  "Show" filter (All / Org-wide only / one project). "Add here" and "New entry"
+  pre-fill the project being viewed.
+- `components/grants/grant-workspace.tsx` — a Project select in the header; a
+  change PATCHes `purpose_id` immediately (optimistic, reverts on error) and
+  bumps the activity panel. The Match knowledge base button is suffixed with the
+  project name and its tooltip says what it will read.
+- `components/grants/grant-pipeline.tsx` — violet project badge on each card.
+- `lib/purposes.ts` — `resolveOwnedPurposeId(orgId, raw)`: the single ownership
+  check. kb POST, kb/[id] PATCH and grants/[id] PATCH all use it; a purpose id
+  from another org (or a malformed one) is a 400, not silently null.
+- `GrantPatch.purpose_id` (schema) + an activity line "Moved to project ...".
+
+Security note: before this, kb POST/PATCH accepted ANY valid-looking ObjectId as
+purpose_id. Harmless to read (queries are org-scoped) but it let a client tag an
+entry with a foreign id, which then showed as "Project" with no name. Closed.
+
+Not changed on purpose: the prompts. `getScopedKb` / match-kb already encode the
+rule (project first, org-wide freely, other projects only for org-level facts).
+Grant creation already required an owned purpose (POST /api/grants).

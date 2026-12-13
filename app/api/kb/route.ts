@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb'
 import { auth } from '@/lib/auth'
 import { knowledgeBase } from '@/lib/collections'
 import { KbInput } from '@/lib/schemas'
+import { resolveOwnedPurposeId, UNKNOWN_PURPOSE_MESSAGE } from '@/lib/purposes'
 import type { KnowledgeBaseEntry } from '@/lib/types'
 
 /**
@@ -56,14 +57,18 @@ export async function POST(req: Request) {
   }
 
   const now = new Date()
+  const orgId = new ObjectId(session.user.org_id)
   const { purpose_id, ...rest } = parsed.data
-  const purposeId =
-    purpose_id && ObjectId.isValid(purpose_id) ? new ObjectId(purpose_id) : null
+  // Project tie must be one of this org's purposes (or none = org-wide).
+  const owned = await resolveOwnedPurposeId(orgId, purpose_id)
+  if (!owned.ok) {
+    return NextResponse.json({ error: UNKNOWN_PURPOSE_MESSAGE }, { status: 400 })
+  }
   const col = await knowledgeBase()
   const res = await col.insertOne({
-    org_id: new ObjectId(session.user.org_id),
+    org_id: orgId,
     ...rest,
-    purpose_id: purposeId,
+    purpose_id: owned.id,
     // embedding_text is retained for a future Atlas Vector Search upgrade; for now
     // matching is Claude-judged (see NOTES.md), so we just store question + answer.
     embedding_text: `${parsed.data.question}\n${parsed.data.answer}`,

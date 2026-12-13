@@ -5,6 +5,7 @@ import { grants } from '@/lib/collections'
 import { GrantPatch } from '@/lib/schemas'
 import { logActivity } from '@/lib/activity'
 import { promoteFormToKb } from '@/lib/kb-promote'
+import { resolveOwnedPurposeId, UNKNOWN_PURPOSE_MESSAGE } from '@/lib/purposes'
 import type { Grant, GrantPhase } from '@/lib/types'
 
 /**
@@ -93,9 +94,21 @@ export async function PATCH(
     )
   }
 
-  const { phase, deadline_loi, deadline_full, deadline_report, ...others } = parsed.data
+  const { phase, deadline_loi, deadline_full, deadline_report, purpose_id, ...others } =
+    parsed.data
   const update: Partial<Grant> = { ...others, updated_at: new Date() }
   if (phase !== undefined) update.phase = phase as GrantPhase
+  // Project move: the id must be one of THIS org's purposes (lib/purposes.ts).
+  // A grant always has a project, so '' / null is rejected by the schema.
+  let movedTo: string | null = null
+  if (purpose_id !== undefined) {
+    const owned = await resolveOwnedPurposeId(scope.orgId, purpose_id)
+    if (!owned.ok || !owned.id) {
+      return NextResponse.json({ error: UNKNOWN_PURPOSE_MESSAGE }, { status: 400 })
+    }
+    update.purpose_id = owned.id
+    movedTo = owned.name
+  }
   // ISO date strings → Date | null.
   if (deadline_loi !== undefined) update.deadline_loi = deadline_loi ? new Date(deadline_loi) : null
   if (deadline_full !== undefined) update.deadline_full = deadline_full ? new Date(deadline_full) : null
@@ -106,6 +119,16 @@ export async function PATCH(
   const result = await col.updateOne(scope.filter, { $set: update })
   if (result.matchedCount === 0) {
     return NextResponse.json({ error: 'Grant not found.' }, { status: 404 })
+  }
+
+  if (movedTo) {
+    await logActivity({
+      grant_id: scope.grantOid,
+      org_id: scope.orgId,
+      user_id: scope.userId,
+      type: 'note_added',
+      detail: `Moved to project "${movedTo}". AI matching now uses that project's knowledge base.`,
+    })
   }
 
   if (parsed.data.status) {

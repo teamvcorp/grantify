@@ -32,6 +32,9 @@ import { GrantDocumentsPanel } from '@/components/grants/grant-documents-panel'
 
 interface Grant {
   id: string
+  // The Purpose/project this grant funds. The AI form filler (match-kb),
+  // narrative, LOI and polish all read the knowledge base THROUGH this id.
+  purpose_id: string
   name: string
   funder: string
   funder_type: string
@@ -124,6 +127,29 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
   const guidelinesInput = useRef<HTMLInputElement>(null)
   const [uploadingGuidelines, setUploadingGuidelines] = useState(false)
   const [guidelinesNote, setGuidelinesNote] = useState<string | null>(null)
+
+  // The org's projects, for the Project picker. Moving a grant changes which
+  // knowledge-base entries the AI prefers, so the change is saved at once.
+  const [purposes, setPurposes] = useState<{ id: string; name: string }[]>([])
+  const [movingPurpose, setMovingPurpose] = useState(false)
+  const purposeName = grant ? (purposes.find((p) => p.id === grant.purpose_id)?.name ?? null) : null
+
+  async function moveToPurpose(purposeId: string) {
+    if (!grant || !purposeId || purposeId === grant.purpose_id) return
+    const previous = grant.purpose_id
+    setMovingPurpose(true)
+    setError(null)
+    setGrant({ ...grant, purpose_id: purposeId })
+    try {
+      await patchGrant({ purpose_id: purposeId })
+      bumpActivity()
+    } catch (err) {
+      setGrant((g) => (g ? { ...g, purpose_id: previous } : g))
+      setError(err instanceof Error ? err.message : 'Could not move the grant.')
+    } finally {
+      setMovingPurpose(false)
+    }
+  }
 
   // Editable submission details (when due / where to submit).
   const [details, setDetails] = useState({
@@ -272,15 +298,17 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
   useEffect(() => {
     ;(async () => {
       try {
-        const [g, f, o] = await Promise.all([
+        const [g, f, o, p] = await Promise.all([
           fetch(`/api/grants/${grantId}`),
           fetch(`/api/grants/${grantId}/form`),
           fetch('/api/org'),
+          fetch('/api/purposes'),
         ])
         if (o.ok) {
           const od = await o.json()
           setLogoUrl(od.org?.logo_url ?? '')
         }
+        if (p.ok) setPurposes((await p.json()).purposes ?? [])
         if (!g.ok) throw new Error('Grant not found.')
         const gd: Grant = (await g.json()).grant
         setGrant(gd)
@@ -794,6 +822,34 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
         <p className="text-sm text-muted-foreground">
           {grant?.funder} · <span className="capitalize">{grant?.funder_type}</span>
         </p>
+        {/* PROJECT (purpose). The knowledge base is organized by project, and
+            every AI fill — match, narrative, LOI, polish — reads it through
+            this field. Changing it is saved immediately. */}
+        {grant && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="grant-purpose" className="text-xs font-medium text-muted-foreground">
+              Project
+            </label>
+            <Select
+              id="grant-purpose"
+              value={grant.purpose_id}
+              onChange={(e) => void moveToPurpose(e.target.value)}
+              disabled={movingPurpose || purposes.length === 0}
+              className="max-w-xs"
+            >
+              {!purposeName && <option value={grant.purpose_id}>Unknown project</option>}
+              {purposes.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+            {movingPurpose && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+            <span className="text-xs text-muted-foreground">
+              AI fills use this project&apos;s knowledge base first.
+            </span>
+          </div>
+        )}
         {/* What discovery learned, so it is never lost between the leads list
             and the workspace: tier, deadline type, next cycle, fit. */}
         {grant &&
@@ -1003,9 +1059,19 @@ export function GrantWorkspace({ grantId }: { grantId: string }) {
           {form ? 'Regenerate form' : 'Generate form'}
           {guidelinesDoc ? ' from guidelines' : ''}
         </Button>
-        <Button variant="outline" onClick={matchKb} disabled={!form || matching}>
+        <Button
+          variant="outline"
+          onClick={matchKb}
+          disabled={!form || matching}
+          title={
+            purposeName
+              ? `Uses "${purposeName}" entries first, then organization-wide facts.`
+              : 'Uses this grant’s project entries first, then organization-wide facts.'
+          }
+        >
           {matching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
           Match knowledge base
+          {purposeName ? ` (${purposeName})` : ''}
         </Button>
         <Button variant="outline" onClick={() => draft()} disabled={!form || drafting}>
           {drafting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}

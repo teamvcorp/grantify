@@ -97,6 +97,7 @@ status). `lib/support.ts`: `appendMessage` (user reply → open, admin reply →
 | `grantsgov.ts` | `searchGrantsGov` (throws on commas), `buildFederalQueryFromPurpose` (+ fallback ladder, no single-word rung), `countFederalMatches`, `countFederalForPurpose`, `relevanceScore`, `fetchGrantsGovOpportunity`, `parseGrantsGovDate`, `grantsGovUrl`. Client-safe code lists: `grantsgov-codes.ts`. |
 | `forms.ts` | `completedPct`, `formToClient` (+ `generated_from`, `source_document_name`). |
 | `leads.ts` | Saved discovery results (`grant_leads`): `upsertGrantLead`, `upsertFunderLead` (never downgrades a grant lead, never touches state), `loadLeadKeys`, `sortLeads` (open→recurring→unconfirmed, fit desc), `leadToClient`. Always pass org_id. |
+| `purposes.ts` | **`resolveOwnedPurposeId(orgId, raw)`** — the ONE ownership check for any client-supplied purpose id (kb POST/PATCH, grants PATCH `purpose_id`); `''`/null → org-wide, foreign/malformed → `{ok:false}` → 400 `UNKNOWN_PURPOSE_MESSAGE`. |
 | `grant-import.ts` | **`insertGrant`** — the ONE way a grant is created (POST /api/grants and lead import both call it); `composeRequirements` (eligibility+summary+focus → requirements_raw when none given); `grantToClient`. |
 | `guidelines.ts` | Funder guidelines document → Claude `document` block: `findGuidelinesDoc(orgId, grantId, documentId?)` (loads with org+grant), `guidelinesBlock(doc)` (reads the PRIVATE blob; PDF base64 or text; 20 MB cap; `GuidelinesError` carries an HTTP status), `GUIDELINES_DATA_RULE` (prompt-injection guard — include in every prompt that attaches the doc). Reference: docs/anthropic-pdf-input.md. |
 | `kb-promote.ts` | `promoteFormToKb` (manual route + auto on status→submitted). |
@@ -160,6 +161,7 @@ once per user, tracked by `users.welcome_email_sent_at`; atomic claim + 15-min T
 - AI prose must be plain text (`PLAIN_TEXT_RULE`). Never show raw upstream errors (see D2).
 - **Workspace autosave** (`grant-workspace.tsx`): edits are `stage(key, run)`d and `commit(key)`ed on blur (dropdowns/dates immediately); one serial queue; failures stay pending + Retry pill; `saveFirst()` before any action that reads the saved form server-side. No Save buttons — don't add them back. `/api/grants/[id]/form` PATCH returns `completed_pct`; don't reload the whole form after a save (it overwrites in-progress typing).
 - **KB matching is purpose-aligned**: match-kb labels entries THIS PROJECT / ORG-WIDE / OTHER PROJECT and never overwrites `source:'team'` answers (also enforced at write time).
+- **KB is organized by project (2026-12-13)**: `KbManager` groups entries Organization-wide → one section per purpose (+ "Deleted project" for orphans), with a Show filter; "Add here" pre-fills the project. The grant workspace has a **Project** select in the header (PATCH `purpose_id`, saved at once, activity logged) and the Match button names the project it will read. `GrantPipeline` cards carry a violet project badge. The grant's `purpose_id` is the ONLY path from a grant to its KB slice — never add a second "which KB" field.
 
 ## Duplication backlog (extract before adding another copy)
 
